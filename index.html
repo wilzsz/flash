@@ -6,7 +6,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes"/>
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"/>
 <meta name="apple-mobile-web-app-title" content="flash⚡️"/>
-<meta name="theme-color" content="#0C0F1A"/>
+<meta name="theme-color" content="#000000"/>
 <script>(function(){var c=Object.create(null);window.wvAfter=function(t,a){var r=c[t];if(!r){var o=window[t];if(typeof o!=="function")return;r=c[t]=[];window[t]=function(){var u=o.apply(this,arguments);for(var n=0;n<r.length;n++){try{r[n].call(this,u,arguments)}catch(f){try{console.warn("hook "+t,f)}catch(i){}}}return u}}r.push(a)}})();
 </script>
 <script>(function(){var a=0;window.wvStorageFail=function(){if(Date.now()-a<3e4)return;a=Date.now();var t="Storage is full or failing \u2014 your latest data might NOT save. Back up ASAP & ditch unused wallpapers/data.";try{if(typeof showSimpleToast==="function")showSimpleToast(t);else alert(t)}catch(e){}};window.addEventListener("load",function(){try{if(navigator.storage&&navigator.storage.persist)navigator.storage.persist()}catch(t){}try{if(navigator.storage&&navigator.storage.estimate)navigator.storage.estimate().then(function(t){if(t&&t.quota&&t.usage/t.quota>.8)window.wvStorageFail()}).catch(function(){})}catch(t){}});document.addEventListener("visibilitychange",function(){document.documentElement.classList.toggle("wv-paused",document.hidden)})})();
@@ -764,5 +764,83 @@ body{height:auto!important;position:fixed;inset:0}
 body:not(#x):not(#y) .screen{padding-top:env(safe-area-inset-top,0px)!important}
 body:not(#x):not(#y) .bottom-nav{margin:0 14px calc(8px + env(safe-area-inset-bottom,0px)*.5)!important}
 </style>
+<style id="wv-shell-fix">
+/* ===== SHELL FIX: kanvas penuh, wallpaper satu lapis, header & nav rapi di semua perangkat ===== */
+html{height:100%;min-height:100%;background-color:#000;background-repeat:no-repeat;background-position:center center;background-size:cover}
+@supports (min-height:100lvh){html{min-height:100lvh}}
+body{position:fixed!important;top:0!important;left:0!important;right:0!important;bottom:0!important;width:auto!important;height:auto!important;min-height:0!important;overflow:hidden}
+
+/* Wallpaper: satu lapisan utuh di belakang semua layar (tidak terpotong, tidak terbelah) */
+#wvWallpaperLayer{position:fixed!important;top:0;left:0;right:0;bottom:0;width:auto;height:auto;overflow:hidden;background:#000}
+@supports (height:100lvh){#wvWallpaperLayer{bottom:auto;height:max(100%,100lvh)}}
+#wvWallpaperImg{position:absolute;top:0;left:0;width:100%;height:100%;object-fit:cover;object-position:center center}
+
+/* Header semua layar: transparan di atas wallpaper (hilangkan pita gelap + blur yang bikin wallpaper kelihatan terbelah) */
+body:not(#x):not(#y) .screen>.header,
+body:not(#x):not(#y) .screen>.all-header,
+body.wv-has-wallpaper:not(#x):not(#y) .screen>.header,
+body.wv-has-wallpaper:not(#x):not(#y) .screen>.all-header,
+body.wv-has-wallpaper.wv-cardmode-hitam:not(#x):not(#y) #screenHome>.header{
+  background:transparent!important;background-image:none!important;
+  -webkit-backdrop-filter:none!important;backdrop-filter:none!important;
+  border:0!important;box-shadow:none!important;transform:none!important;will-change:auto!important}
+
+/* Header beranda: satu baris rapi, sejajar dengan kartu di bawahnya */
+body:not(#x):not(#y) #screenHome>.header{display:flex;flex-wrap:nowrap;align-items:center;justify-content:space-between;gap:10px;padding:12px 16px 12px!important;min-height:64px}
+#screenHome .header-left{flex:1 1 auto;min-width:0}
+#screenHome .brand-logo{font-size:clamp(22px,6.8vw,27px);letter-spacing:1.6px;white-space:nowrap}
+#screenHome>.header>div:last-child{flex:0 0 auto;display:flex;align-items:center;gap:8px}
+body:not(#x):not(#y) #screenHome #homeSearchBtn,
+body:not(#x):not(#y) #screenHome #wvDailyBtn{width:40px!important;height:40px!important}
+body:not(#x):not(#y) #screenHome .streak-badge{height:40px;padding:0 13px 0 10px}
+body:not(#x):not(#y) #screenHome .home-content{padding-left:16px;padding-right:16px}
+
+/* Nav bawah: menempel di dasar layar sebenarnya, di atas indikator home, lebar mengikuti perangkat */
+body:not(#x):not(#y) #app{position:relative}
+body:not(#x):not(#y) #bottomNav{position:absolute!important;left:0!important;right:0!important;bottom:0!important;z-index:60;
+  margin:0 clamp(10px,3.6vw,16px) calc(10px + env(safe-area-inset-bottom,0px)*.5)!important}
+@media (max-width:350px){
+  body:not(#x):not(#y) #screenHome #homeSearchBtn,body:not(#x):not(#y) #screenHome #wvDailyBtn{width:36px!important;height:36px!important}
+  body:not(#x):not(#y) #screenHome .streak-badge{height:36px;padding:0 10px 0 8px}
+  #screenHome .streak-badge .sb-unit{display:none}
+  body:not(#x):not(#y) #screenHome>.header{gap:8px;padding-left:14px!important;padding-right:14px!important}
+}
+@media (max-width:340px){.nav-btn{font-size:7px;letter-spacing:.3px;padding-left:2px;padding-right:2px}}
+@media (max-height:520px){body:not(#x):not(#y) #bottomNav{margin-bottom:6px!important}}
+
+/* Header lebih naik: pakai ruang di area status bar, bukan menunggu di bawah seluruh safe area */
+body:not(#x):not(#y):not(#z) .screen{padding-top:max(calc(env(safe-area-inset-top,0px) - 12px),0px)!important}
+body:not(#x):not(#y):not(#z) #screenHome>.header{padding-top:4px!important;padding-bottom:10px!important;min-height:56px}
+</style>
+<script id="wv-shell-fix-js">
+/* Cermin wallpaper ke latar root supaya area di bawah/atas bar sistem tidak pernah hitam polos */
+(function(){
+  var h=document.documentElement,last="",lastDim="";
+  function sync(){
+    try{
+      var img=document.getElementById("wvWallpaperImg"),src=img&&img.getAttribute("src");
+      var on=src&&document.body.classList.contains("wv-has-wallpaper");
+      if(!on){if(last){h.style.backgroundImage="";last=""}return}
+      var dim=parseFloat(getComputedStyle(h).getPropertyValue("--wv-wall-dim"));if(isNaN(dim))dim=.45;
+      var key=src+"|"+dim;if(key===last)return;last=key;
+      var g="linear-gradient(rgba(0,0,0,"+dim+"),rgba(0,0,0,"+dim+"))";
+      h.style.backgroundImage=g+',url("'+src+'")';
+    }catch(e){}
+  }
+  var mo=window.MutationObserver&&new MutationObserver(sync);
+  function arm(){
+    var img=document.getElementById("wvWallpaperImg");
+    if(mo){
+      if(img)mo.observe(img,{attributes:true,attributeFilter:["src"]});
+      mo.observe(document.body,{attributes:true,attributeFilter:["class"]});
+      mo.observe(h,{attributes:true,attributeFilter:["style"]});
+    }
+    sync();
+  }
+  if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",arm);else arm();
+  window.addEventListener("load",sync);
+})();
+</script>
+
 </body>
 </html>
