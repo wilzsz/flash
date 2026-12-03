@@ -2,7 +2,7 @@
 <html lang="id">
 <head>
 <meta charset="UTF-8"/>
-<meta name="viewport" content="width=device-width,initial-scale=1,minimum-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover"/>
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1"/>
 <meta name="apple-mobile-web-app-capable" content="yes"/>
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"/>
 <meta name="apple-mobile-web-app-title" content="flash⚡️"/>
@@ -4036,46 +4036,6 @@ function wvRenderCardFiles(w){
 
 
 
-<style id="wv-nozoom">
-html,body{overscroll-behavior:none;-webkit-text-size-adjust:100%;text-size-adjust:100%}
-html{touch-action:pan-y}
-</style>
-<script id="wv-nozoom-js">
-(function(){
-  var o={passive:false};
-  ['gesturestart','gesturechange','gestureend'].forEach(function(t){document.addEventListener(t,function(e){e.preventDefault();},o);});
-  var last=0;
-  document.addEventListener('touchend',function(e){var n=Date.now();if(n-last<350&&!(e.target.closest&&e.target.closest('input,textarea,select')))e.preventDefault();last=n;},o);
-  function canScroll(el,dy){
-    while(el&&el!==document.documentElement){
-      if(el.nodeType===1){
-        var cs=getComputedStyle(el),oy=cs.overflowY;
-        if((oy==='auto'||oy==='scroll')&&el.scrollHeight>el.clientHeight+1){
-          if(dy>0&&el.scrollTop>0)return true;            // jari turun, isi bisa ke atas
-          if(dy<0&&el.scrollTop+el.clientHeight<el.scrollHeight-1)return true; // jari naik, isi bisa ke bawah
-        }
-      }
-      el=el.parentNode;
-    }
-    var se=document.scrollingElement||document.documentElement;
-    if(se.scrollHeight>se.clientHeight+1){
-      if(dy>0&&se.scrollTop>0)return true;
-      if(dy<0&&se.scrollTop+se.clientHeight<se.scrollHeight-1)return true;
-    }
-    return false;
-  }
-  var sy=0,sx=0;
-  document.addEventListener('touchstart',function(e){if(e.touches.length){sy=e.touches[0].clientY;sx=e.touches[0].clientX;}},{passive:true});
-  document.addEventListener('touchmove',function(e){
-    if(e.touches.length>1){e.preventDefault();return;}           // cubit/zoom
-    var t=e.target;
-    if(t&&t.closest&&t.closest('input[type=range],input[type=color],textarea,[data-allow-drag]'))return;
-    var dy=e.touches[0].clientY-sy,dx=e.touches[0].clientX-sx;
-    if(Math.abs(dy)<Math.abs(dx))return;                          // geser horizontal: biarkan (swipe kartu dll)
-    if(!canScroll(t,dy))e.preventDefault();                       // tarik di luar area scroll = diam
-  },o);
-})();
-</script>
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute;overflow:hidden">
