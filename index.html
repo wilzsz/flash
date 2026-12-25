@@ -8960,6 +8960,7 @@ function renderFileDetailScreen() {
         + '<div class="fd-word-main">'
         + '<div class="fd-word-title"><span class="fd-word-name">' + cfEsc(v.word) + '</span>' + (v.pronunciation ? '<span style="font-size:10.5px;color:var(--text3)">[' + cfEsc(v.pronunciation) + ']</span>' : '') + statusPill + '</div>'
         + '<div class="fd-word-meaning">' + cfEsc(v.meaning) + '</div>'
+        + window.wvNoteHTML(v.word)
         + '</div>'
         + '<button class="word-action-btn word-action-neutral" onclick="removeWordFromFile(\'' + jsAttr(v.word) + '\')" title="Keluarkan dari file" aria-label="Keluarkan dari file">' + ICON_X_SVG + '</button>'
         + '</div>';
@@ -9867,6 +9868,7 @@ function kvMarkMastered0(words) {
   var now = Date.now();
   words.forEach(function(w) {
     var c = state.learned[w] || (state.learned[w] = { interval:0, easeFactor:2.5, repetitions:0, nextReview:0, lastSeen:0, mastered:false, count:0, queue:'new', lapses:0, learningStep:0, leechClearedAtLapses:0, leechStreak:0 });
+    if (!c.mastered) c.streak = 0;
     c.queue = 'review'; c.repetitions = Math.max(c.repetitions || 0, 3);
     c.interval = Math.max(c.interval || 0, 7); c.mastered = true;
     c.lastSeen = now; c.nextReview = now + c.interval * 86400000;
@@ -9880,7 +9882,7 @@ function kvRelearn0(words) {
   var now = Date.now();
   words.forEach(function(w) {
     var c = state.learned[w]; if (!c) return;
-    c.mastered = false; c.queue = 'relearning'; c.learningStep = 0; c.repetitions = 0; c.nextReview = now;
+    c.mastered = false; c.queue = 'relearning'; c.learningStep = 0; c.repetitions = 0; c.nextReview = now; c.streak = 0;
     if (!c.interval || c.interval < 1) c.interval = 1;
   });
   saveState(); try { updateHome(); } catch(e) {}
@@ -10088,6 +10090,7 @@ function renderKosakataList(query, preserveLimit) {
       + '<div style="flex:1;min-width:0">'
       + '<div class="kv-line1"><div class="custom-word-text" style="margin:0;flex:none;max-width:100%">' + hl(w.word, q) + (w.pronunciation ? ' <span class="kv-pron">[' + cfEsc(w.pronunciation) + ']</span>' : '') + '</div>' + wvPosHTML(w) + pills + '</div>'
       + '<div class="custom-word-meaning">' + hl(w.meaning, q) + '</div>'
+      + window.wvNoteHTML(w.word)
       + example + tagsLine + detail
       + '</div>'
       + (kosakataSelectMode ? '' : '<button type="button" class="kv-speak" data-kv="speak" title="Dengar" aria-label="Dengar">' + SPK + '</button>')
@@ -14419,20 +14422,18 @@ wvAfter('updateHome', function() { try { hv3Render(); } catch(e) {} });
   // ── catatan per kata
   var NK='vocabku_notes',$=function(i){return document.getElementById(i);};
   function notes(){try{return JSON.parse(localStorage.getItem(NK)||'{}')||{};}catch(e){return{};}}
-  function saveNote(w,v){var m=notes();v=(v||'').trim();if(v)m[w]=v;else delete m[w];try{localStorage.setItem(NK,JSON.stringify(m));}catch(e){}}
+  function saveNote(w,v){var m=notes();v=(v||'').trim();if(v)m[w]=v;else delete m[w];try{localStorage.setItem(NK,JSON.stringify(m));}catch(e){ window.wvNoteFail(); }}
   function esc(t){return String(t==null?'':t).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});}
   function toast(m){try{showSimpleToast(m);}catch(e){}}
   function noteLine(){
-    var ex=document.querySelector('.card-extras');if(!ex)return null;
     var l=$('cardNoteLine');
-    if(!l){l=document.createElement('div');l.id='cardNoteLine';l.style.cssText='display:none;margin:8px 16px 0;padding:9px 12px;border-radius:var(--r-sm);border:var(--border-w) dashed var(--border-light);color:var(--text2);font-size:12.5px;line-height:1.5;text-align:left';ex.parentNode.insertBefore(l,ex.nextSibling);}
+    if(!l){var f=$('cardFiles');if(!f)return null;l=document.createElement('button');l.type='button';l.id='cardNoteLine';l.className='wv-note wv-note-card';l.title='Ketuk untuk mengubah';l.onclick=function(){window.editNoteCurrent();};f.parentNode.insertBefore(l,f);}
     return l;
   }
   function refreshNote(){
-    var l=noteLine(),fc=$('flashcard');if(!l)return;
+    var l=noteLine();if(!l)return;
     var w=session&&session.words&&session.words[session.idx],n=w&&notes()[w.word];
-    var flipped=fc&&fc.classList.contains('flipped');
-    l.style.display=(n&&flipped)?'':'none';if(n)l.textContent='Catatan: '+n;
+    l.style.display=n?'':'none';l.innerHTML=n?window.wvNoteInner(n):'';
     var b=$('noteBtn');if(b)b.style.color=n?'var(--gold)':'';
   }
   window.editNoteCurrent=function(){
@@ -14638,8 +14639,9 @@ wvAfter('updateHome', function() { try { hv3Render(); } catch(e) {} });
   var HMAX = 16;       // jumlah jawaban terakhir yang disimpan per kata
   var VDAYS = 60;      // tes ketik berlaku 60 hari
   var VFULL = 30;      // 30 hari pertama nilai tes penuh, lalu turun pelan sampai 0 di hari ke-60
-  var RECOVER = 4;     // jawaban benar beruntun supaya kata yang pernah jatuh dianggap pulih
-  var SP_STREAK = 3, SP_DAYS = 2;            // standar ejaan KUAT: benar 3× beruntun di >= 2 hari berbeda
+  var RECOVER = 3;     // benar beruntun untuk KELUAR dari Rawan (apa pun riwayat lamanya)
+  var KOKOH_STREAK = 5; // benar beruntun untuk naik ke Kokoh tanpa menunggu hari berikutnya
+  var SP_STREAK = 3;                          // ejaan Kokoh: benar 3× beruntun, boleh di hari yang sama
   var SP_IV = [1, 3, 7, 14, 30, 60];         // jeda ulang ejaan (hari) menurut panjang beruntun
   var spF = '';                              // filter ejaan: '' | kuat | belum | latih | salah
   function lget(k, d){ try { var v = localStorage.getItem(LS + k); return v == null ? d : v; } catch(e){ return d; } }
@@ -14683,7 +14685,7 @@ wvAfter('updateHome', function() { try { hv3Render(); } catch(e) {} });
   function favs(){ try { return JSON.parse(localStorage.getItem('vocabku_favorites') || '{}') || {}; } catch(e){ return {}; } }
   function saveFavs(m){ try { localStorage.setItem('vocabku_favorites', JSON.stringify(m)); } catch(e){} }
   function notes(){ try { return JSON.parse(localStorage.getItem('vocabku_notes') || '{}') || {}; } catch(e){ return {}; } }
-  function saveNote(w, v){ var m = notes(); v = (v || '').trim(); if (v) m[w] = v; else delete m[w]; try { localStorage.setItem('vocabku_notes', JSON.stringify(m)); } catch(e){} }
+  function saveNote(w, v){ var m = notes(); v = (v || '').trim(); if (v) m[w] = v; else delete m[w]; try { localStorage.setItem('vocabku_notes', JSON.stringify(m)); } catch(e){ window.wvNoteFail(); } }
   function activeListId(){
     if (!getListById(hafalViewMode) || (hafalViewMode === 'slang' && !isSlangFeatureEnabled())) hafalViewMode = 'kata';
     return hafalViewMode;
@@ -14692,7 +14694,7 @@ wvAfter('updateHome', function() { try { hv3Render(); } catch(e) {} });
   function wrongOf(c){ return Math.max(c.fails || 0, c.lapses || 0, c.wrongCount || 0); }
   // Kartu lama belum punya riwayat rinci → pakai perkiraan dari data SRS yang sudah ada.
   function exitsOf(c){ return c.exits != null ? c.exits : (c.lapses || 0); }
-  function streakOf(c){ return c.streak != null ? c.streak : (c.repetitions || 0); }
+  function streakOf(c){ return c.streak != null ? c.streak : (c.count ? (c.repetitions || 0) : 0); }
   function missIn(h, n){ var s = (h || '').slice(-n), m = 0; for (var i = 0; i < s.length; i++) if (s.charAt(i) === '0') m++; return m; }
 
   // ── 1) PENCATAT RIWAYAT JAWABAN ─────────────────────────
@@ -14705,19 +14707,21 @@ wvAfter('updateHome', function() { try { hv3Render(); } catch(e) {} });
     var wrapped = function(key, q){
       var q2 = window._srsGradeOverride || q;
       var c0 = state.learned && state.learned[key], was = !!(c0 && c0.mastered);
-      if (c0) { if (c0.exits == null) c0.exits = c0.lapses || 0; if (c0.streak == null) c0.streak = c0.repetitions || 0; }
+      if (c0) { if (c0.exits == null) c0.exits = c0.lapses || 0; if (c0.streak == null) c0.streak = c0.count ? (c0.repetitions || 0) : 0; }
       var card = prev.apply(this, arguments);
-      try { if (card) record(card, was, q2 <= 1); } catch(e){}
+      try { if (card) record(card, was, q2 <= 1, q2 === 2); } catch(e){}
       return card;
     };
     wrapped.__hx = 1; window.srsUpdate = wrapped;
   })();
-  function record(c, was, wrong){
+  function record(c, was, wrong, assisted){
     var now = Date.now(), h = typeof c.hist === 'string' ? c.hist : '';
-    c.hist = (h + (wrong ? '0' : '1')).slice(-HMAX);
-    c.streak = wrong ? 0 : (c.streak || 0) + 1;
+    if (!assisted) {
+      c.hist = (h + (wrong ? '0' : '1')).slice(-HMAX);
+      c.streak = wrong ? 0 : (c.streak || 0) + 1;
+    }
     if (wrong) { c.lastMissAt = now; c.vFailOK = 0; }
-    else if (c.vFailAt) { c.vFailOK = (c.vFailOK || 0) + 1; if (c.vFailOK >= 2) { c.vFailAt = 0; c.vFailOK = 0; } }
+    else if (!assisted && c.vFailAt) { c.vFailOK = (c.vFailOK || 0) + 1; if (c.vFailOK >= 2) { c.vFailAt = 0; c.vFailOK = 0; } }
     var is = !!c.mastered;
     if (was && !is) { c.exits = (c.exits || 0) + 1; c.exitAt = now; }
     if (!was && is) { c.enters = (c.enters || 0) + 1; if (!c.firstMasteredAt) c.firstMasteredAt = now; }
@@ -14741,10 +14745,10 @@ wvAfter('updateHome', function() { try { hv3Render(); } catch(e) {} });
     var s = c && c.sp;
     if (!s || !s.n) return { st: 'belum', streak: 0, days: 0, fails: 0, due: true, la: 0, w: '' };
     var streak = s.s || 0, days = (s.d || []).length;
-    var st = streak === 0 ? 'salah' : (streak >= SP_STREAK && days >= SP_DAYS) ? 'kuat' : 'latih';
+    var st = streak === 0 ? 'salah' : streak >= SP_STREAK ? 'kuat' : 'latih';
     return { st: st, streak: streak, days: days, fails: s.f || 0, due: !s.nx || s.nx <= now, la: s.la || 0, w: s.w || '' };
   }
-  function needSp(e){ if (!window.wvSpOn()) return false; var q = e.sp; return q.st === 'belum' || q.st === 'salah' || q.due; }
+  function needSp(e){ if (!window.wvSpOn()) return false; var q = e.sp; return q.st !== 'kuat' || q.due; }
   function spMark(word, kind, ans){
     var c = state.learned && state.learned[word]; if (!c) return;
     var now = Date.now(), s = c.sp || (c.sp = { n: 0, s: 0, f: 0, d: [], h: '' });
@@ -14771,7 +14775,7 @@ wvAfter('updateHome', function() { try { hv3Render(); } catch(e) {} });
   }
   function spInfo(word){
     var q = spState(state.learned && state.learned[word], Date.now());
-    return q.st === 'kuat' ? 'Ejaan kuat ✓' : 'Ejaan ' + Math.min(q.streak, SP_STREAK) + '/' + SP_STREAK + ' beruntun · hari ' + Math.min(q.days, SP_DAYS) + '/' + SP_DAYS;
+    return q.st === 'kuat' ? 'Ejaan Kokoh ✓' : 'Ejaan ' + Math.min(q.streak, SP_STREAK) + '/' + SP_STREAK + ' beruntun';
   }
   function spPrio(vs){
     var now = Date.now(), rank = { salah: 0, latih: 1, belum: 2, kuat: 3 };
@@ -14806,21 +14810,37 @@ wvAfter('updateHome', function() { try { hv3Render(); } catch(e) {} });
   function causesOf(v, c, r, now, pm){
     var out = [], w = wrongOf(c), iv = c.interval || 0, h = c.hist || '', cnt = c.count || 0;
     if (exitsOf(c) >= 1 && streakOf(c) < RECOVER) out.push('jatuh');
-    if (missIn(h, 10) >= 2 || (w >= 2 && iv < 21) || (w >= 3 && cnt && w / cnt >= .25 && streakOf(c) < RECOVER)) out.push('salah');
+    if (streakOf(c) < RECOVER && (missIn(h, 10) >= 2 || w >= 2)) out.push('salah');
     if (r < .8) out.push('lupa');
     if (pm[v.word]) out.push('pin');
     return out;
   }
-  function tierOf(cz, ver, c, r, sp){
+  function tierOf(cz, c, r){
     if (cz.length) return 'rawan';
-    if (ver.st === 'ok' && (sp.st === 'kuat' || !window.wvSpOn())) return 'terbukti';   // = LENGKAP: arti hafal + ejaan kuat
-    if ((wrongOf(c) <= 1 || streakOf(c) >= 6) && (c.interval || 0) >= 21 && r >= .85) return 'kokoh';
-    return 'stabil';
+    var iv = c.interval || 0;
+    if (streakOf(c) >= KOKOH_STREAK || (streakOf(c) >= RECOVER && iv >= 21 && r >= .85)) return 'kokoh';
+    return streakOf(c) >= RECOVER ? 'stabil' : 'belum';
   }
-  var TIER_LABEL = { rawan: 'Rawan', stabil: 'Stabil', kokoh: 'Kokoh', terbukti: 'Lengkap' };
-  var TIER_DESC = { all: 'semua kata hafal', rawan: 'hafal tapi punya riwayat bermasalah', stabil: 'hafal biasa, belum terlalu kuat', kokoh: 'arti kuat (interval ≥ 21 hari, ingatan ≥ 85%, jarang salah), ejaan belum lengkap', terbukti: 'LENGKAP — arti hafal + ejaan kuat (luar kepala)' };
-  var SP_LABEL = { kuat: 'Ejaan ✓', belum: 'Arti saja', latih: 'Latih', salah: 'Salah' };
-  var SP_DESC = { kuat: 'ejaan kuat (' + SP_STREAK + '× benar beruntun di ≥' + SP_DAYS + ' hari)', belum: 'arti hafal, ejaan belum pernah diketik', latih: 'ejaan sedang dilatih', salah: 'ejaan terakhir salah — masuk Review Ejaan' };
+  // Dua sistem terpisah (Flash Card = arti, Spelling = ejaan) dengan 4 tingkat bernama & berwarna SAMA.
+  var LV = ['rawan', 'belum', 'stabil', 'kokoh'];
+  var LV_NAME = { rawan: 'Rawan', belum: 'Belum', stabil: 'Stabil', kokoh: 'Kokoh' };
+  var LV_COL = { rawan: '#FF7A45', belum: '#A9AFBC', stabil: '#5AA9FF', kokoh: '#30D158' };
+  var LV_ICON = {
+    rawan: '<path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17.2v.1"/>',
+    belum: '<circle cx="12" cy="12" r="8" stroke-dasharray="3.4 3"/>',
+    stabil:'<circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor" stroke="none"/>',
+    kokoh: '<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M8.5 12l2.5 2.5 4.5-4.5"/>'
+  };
+  var SYS_ICON = {
+    fc: '<rect x="3" y="7" width="13" height="13" rx="2.5"/><path d="M8 4h10a3 3 0 0 1 3 3v9"/>',
+    sp: '<path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4z"/><path d="M13 21h8"/>'
+  };
+  var SP_LV = { salah: 'rawan', belum: 'belum', latih: 'stabil', kuat: 'kokoh' };
+  var LV_SP = { rawan: 'salah', belum: 'belum', stabil: 'latih', kokoh: 'kuat' };
+  function svgI(p, cls){ return '<svg class="' + (cls || 'hx5-i') + '" viewBox="0 0 24 24">' + p + '</svg>'; }
+  var TIER_LABEL = LV_NAME;
+  var TIER_DESC = { all: 'semua kata hafal', rawan: 'arti bermasalah: pernah jatuh, sering salah, atau mulai lupa', belum: 'baru masuk hafal, belum ' + RECOVER + '× benar beruntun', stabil: 'sedang menguat, naik ke Kokoh setelah ' + KOKOH_STREAK + '× benar beruntun', kokoh: KOKOH_STREAK + '× benar beruntun, atau ' + RECOVER + '× dengan jarak ulang ≥ 21 hari', terbukti: 'Lengkap: Kokoh di Flash Card dan di Spelling' };
+  var SP_DESC = { kuat: 'ejaan Kokoh: ' + SP_STREAK + '× benar beruntun', belum: 'ejaan belum pernah diketik', latih: 'ejaan Stabil: sedang naik ke Kokoh', salah: 'ejaan Rawan: jawaban terakhir salah' };
   var CZ_LABEL = { jatuh: 'Keluar-masuk', salah: 'Sering salah', lupa: 'Mulai lupa', tes: 'Gagal tes', pin: 'Ditandai' };
   var CZ_SHORT = { jatuh: 'keluar-masuk', salah: 'sering salah', lupa: 'mulai lupa', tes: 'gagal tes', pin: 'ditandai' };
   var CZ_DESC = {
@@ -14843,7 +14863,7 @@ wvAfter('updateHome', function() { try { hv3Render(); } catch(e) {} });
       var d = c.lastSeen ? Math.max(0, Math.floor((now - c.lastSeen) / DAY)) : null;
       var ver = verOf(c, now), ex = exitsOf(c), st = streakOf(c), sp = spState(c, now);
       var cz = causesOf(v, c, r, now, pm), sc = scoreOf(c, r, ex, st, ver);
-      return { v: v, c: c, r: r, d: d, wr: wrongOf(c), ver: ver, ex: ex, st: st, sp: sp, cz: cz, sc: sc.total, sa: sc.arti, parts: sc.parts, t: tierOf(cz, ver, c, r, sp) };
+      return { v: v, c: c, r: r, d: d, wr: wrongOf(c), ver: ver, ex: ex, st: st, sp: sp, cz: cz, sc: sc.total, sa: sc.arti, parts: sc.parts, t: tierOf(cz, c, r), full: tierOf(cz, c, r) === 'kokoh' && (sp.st === 'kuat' || !window.wvSpOn()) };
     });
   }
   function scColor(s){ return s >= 90 ? '#30D158' : s >= 75 ? 'var(--accent)' : s >= 55 ? '#FF8A1F' : '#FF5A4F'; }
@@ -14856,11 +14876,11 @@ wvAfter('updateHome', function() { try { hv3Render(); } catch(e) {} });
     return Math.round(d / 30) + ' bln lalu';
   }
   // Bobot kata untuk lingkaran "penguasaan": Terbukti = 1; hafal belum teruji maksimal 0,6; belum hafal = 0.
-  function weightOf(e){ return e.t === 'terbukti' ? 1 : .6 * Math.min(1, e.sc / 75); }
+  function weightOf(e){ return e.full ? 1 : .6 * Math.min(1, e.sc / 75); }
   function stats(es, total){
-    var s = { n: es.length, total: total, cnt: { rawan: 0, stabil: 0, kokoh: 0, terbukti: 0 }, cz: { jatuh: 0, salah: 0, lupa: 0, tes: 0, pin: 0 }, sum: 0, wsum: 0, untested: 0, sp: { kuat: 0, belum: 0, latih: 0, salah: 0 }, fresh: [0, 0, 0, 0], band: [0, 0, 0, 0] };
+    var s = { n: es.length, total: total, cnt: { rawan: 0, belum: 0, stabil: 0, kokoh: 0, terbukti: 0 }, cz: { jatuh: 0, salah: 0, lupa: 0, tes: 0, pin: 0 }, sum: 0, wsum: 0, untested: 0, sp: { kuat: 0, belum: 0, latih: 0, salah: 0 }, fresh: [0, 0, 0, 0], band: [0, 0, 0, 0] };
     es.forEach(function(e){
-      s.cnt[e.t]++; s.sum += e.sc; s.wsum += weightOf(e);
+      s.cnt[e.t]++; if (e.full) s.cnt.terbukti++; s.sum += e.sc; s.wsum += weightOf(e);
       s.sp[e.sp.st]++; if (e.sp.st !== 'kuat') s.untested++;
       e.cz.forEach(function(k){ s.cz[k]++; });
       s.fresh[freshIdx(e)]++; s.band[e.sc < 55 ? 0 : e.sc < 75 ? 1 : e.sc < 90 ? 2 : 3]++;
@@ -14906,7 +14926,7 @@ wvAfter('updateHome', function() { try { hv3Render(); } catch(e) {} });
     var out = all.filter(function(e){
       var v = e.v;
       if (q && v.word.toLowerCase().indexOf(q) === -1 && !(v.meaning && v.meaning.toLowerCase().indexOf(q) !== -1)) return false;
-      if (filt !== 'all' && e.t !== filt) return false;
+      if (filt !== 'all' && (filt === 'terbukti' ? !e.full : e.t !== filt)) return false;
       if (causeF && e.cz.indexOf(causeF) === -1) return false;
       if (freshF >= 0 && freshIdx(e) !== freshF) return false;
       if (untested && e.sp.st === 'kuat') return false;
@@ -14940,18 +14960,22 @@ wvAfter('updateHome', function() { try { hv3Render(); } catch(e) {} });
     }).join('') + '</div>';
   }
 
+  function barSegs(c, n){
+    return ['kokoh', 'stabil', 'belum', 'rawan'].map(function(k){
+      return c[k] ? '<i title="' + LV_NAME[k] + ' ' + c[k] + '" style="width:' + (c[k] / n * 100).toFixed(2) + '%;background:' + LV_COL[k] + '"></i>' : '';
+    }).join('');
+  }
+
   // ── hero + tile ─────────────────────────────────────────
   function renderHero(S){
     var host = $('hxHero'); if (!host) return;
     var n = S.n, total = S.total, c = S.cnt, pct = S.pct;
-    var lvl = !n ? 'Belum ada' : (c.terbukti === n) ? 'Lengkap penuh' : (c.rawan / n > .25) ? 'Perlu diperkuat' : ((c.kokoh + c.terbukti) / n >= .5) ? 'Ingatan kokoh' : 'Ingatan stabil';
+    var lvl = !n ? 'Belum ada' : (c.terbukti === n) ? 'Lengkap penuh' : (c.rawan / n > .25) ? 'Perlu diperkuat' : (c.kokoh / n >= .5) ? 'Ingatan kokoh' : 'Ingatan stabil';
     var C = 2 * Math.PI * 40, off = (C * (1 - Math.min(1, pct / 100))).toFixed(1), gid = 'hxG';
     var tb = '';
-    if (n) tb = [['terbukti', '#FFD60A'], ['kokoh', '#30D158'], ['stabil', '#B39DFF'], ['rawan', '#FF8A1F']].map(function(x){
-      return c[x[0]] ? '<i title="' + TIER_LABEL[x[0]] + ' ' + c[x[0]] + '" style="width:' + (c[x[0]] / n * 100).toFixed(2) + '%;background:' + x[1] + '"></i>' : '';
-    }).join('');
+    if (n) tb = barSegs(c, n);
     var stats = !n ? '<span>Selesaikan sesi Harian sampai kata naik jadi hafal.</span>'
-      : '<span><b>' + S.avg + '%</b> kekuatan</span><span><b>' + c.terbukti + '</b> lengkap</span>';
+      : '<span><b>' + S.avg + '%</b> kekuatan</span><span title="' + esc(TIER_DESC.terbukti) + '"><b>' + c.terbukti + '</b> lengkap' + (window.wvSpOn() ? ' <small class="hx5-2k">Kokoh di keduanya</small>' : '') + '</span>';
     var h = '<div class="settings-card pg-card pg-hero"><div class="pg-top"><div class="pg-ring" data-act="info" title="Cara hitung persen"><svg viewBox="0 0 96 96"><defs><linearGradient id="' + gid + '" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="var(--accent)"/><stop offset="1" stop-color="var(--accent2)"/></linearGradient></defs><circle class="bg" cx="48" cy="48" r="40"/><circle class="fg" cx="48" cy="48" r="40" stroke="url(#' + gid + ')" stroke-dasharray="' + C.toFixed(1) + '" stroke-dashoffset="' + off + '"/></svg><div class="pg-ring-c"><b>' + pct + '%</b></div></div>'
       + '<div class="pg-hx"><div class="hx-h1"><div class="pg-big">' + n + '<small>dari ' + total + ' kata</small></div><span class="pg-lv">' + lvl + '</span></div><div class="hx-tbar">' + tb + '</div><div class="hx-h3">' + stats + '</div></div></div></div>'
       ;
@@ -14994,10 +15018,10 @@ wvAfter('updateHome', function() { try { hv3Render(); } catch(e) {} });
   }
   function renderPanel(){
     var p = $('hafalFilterPanel'); if (!p) return;
-    var h = '<div class="hx-psec"><div class="fd-filter-panel-label">TINGKAT</div>'
-      + seg('status', filt, [['all', 'Semua'], ['rawan', 'Rawan'], ['stabil', 'Stabil'], ['kokoh', 'Kokoh'], ['terbukti', 'Lengkap']])
-      + '<div class="fd-filter-panel-label sp-only" style="margin-top:7px">EJAAN</div>' + seg('spf', spF || 'all', [['all', 'Semua'], ['kuat', 'Ejaan ✓'], ['belum', 'Arti saja'], ['latih', 'Latih'], ['salah', 'Salah']])
-      + '<div class="hx-seg-wrap" style="margin-top:5px"><button type="button" class="fd-seg-btn' + (untested ? ' active' : '') + '" data-act="untested">Ejaan belum kuat saja</button><button type="button" class="fd-seg-btn' + (favOnly ? ' active' : '') + '" data-act="favonly">★ Favorit saja</button></div></div>'
+    var h = '<div class="hx-psec"><div class="fd-filter-panel-label">FLASH CARD (ARTI)</div>'
+      + seg('status', filt, [['all', 'Semua'], ['rawan', 'Rawan'], ['belum', 'Belum'], ['stabil', 'Stabil'], ['kokoh', 'Kokoh'], ['terbukti', 'Lengkap']])
+      + '<div class="fd-filter-panel-label sp-only" style="margin-top:7px">SPELLING (EJAAN)</div>' + seg('spf', spF || 'all', [['all', 'Semua'], ['salah', 'Rawan'], ['belum', 'Belum'], ['latih', 'Stabil'], ['kuat', 'Kokoh']])
+      + '<div class="hx-seg-wrap" style="margin-top:5px"><button type="button" class="fd-seg-btn' + (untested ? ' active' : '') + '" data-act="untested">Ejaan belum Kokoh saja</button><button type="button" class="fd-seg-btn' + (favOnly ? ' active' : '') + '" data-act="favonly">★ Favorit saja</button></div></div>'
       + '<div class="hx-psec"><div class="fd-filter-panel-label">URUTKAN</div>'
       + seg('sort', sort, [['recent', 'Terbaru dilihat'], ['oldest', 'Paling lama'], ['weak', 'Paling lemah'], ['wrong', 'Paling sering salah'], ['spell', 'Ejaan terlemah'], ['solid', 'Paling kuat'], ['az', 'A–Z'], ['za', 'Z–A']]) + '</div>'
       + '<div class="hx-psec"><div class="fd-filter-panel-label">KATA PER SESI</div>'
@@ -15008,7 +15032,7 @@ wvAfter('updateHome', function() { try { hv3Render(); } catch(e) {} });
     p.style.display = panelOpen ? 'block' : 'none';
   }
   function updateDot(){
-    var on = sort !== 'recent' || mask !== 'off' || favOnly || untested || spF || freshF >= 0 || filt === 'stabil';
+    var on = sort !== 'recent' || mask !== 'off' || favOnly || untested || spF || freshF >= 0;
     var d = $('hafalFilterDot'); if (d) d.style.display = on ? 'block' : 'none';
     var b = $('hafalFilterToggleBtn'); if (b) b.classList.toggle('is-active', on);
     var s = $('hxSelBtn'); if (s) s.classList.toggle('is-active', selMode);
@@ -15029,47 +15053,44 @@ wvAfter('updateHome', function() { try { hv3Render(); } catch(e) {} });
     var S = cache ? cache.S : stats(all, all.length), c = S.cnt;
     var rw = rawanRows(all), nR = sessionSize(rows.length), nW = rw.length ? sessionSize(rw.length) : 0;
     var nE = rows.filter(needSp).length; nE = nE ? sessionSize(nE) : 0;
-    function ch(act, f, cur, col, label, n, tip){
-      return '<button type="button" class="hx4-ch' + (cur ? ' on' : '') + '" data-act="' + act + '" data-f="' + f + '" style="--c:' + col + '" title="' + esc(tip) + '"><b>' + n + '</b><span>' + label + '</span></button>';
+    function ch(act, f, cur, lv, n, tip){
+      return '<button type="button" class="hx4-ch' + (cur ? ' on' : '') + (n ? '' : ' zero') + '" data-act="' + act + '" data-f="' + f + '" aria-pressed="' + !!cur + '" style="--c:' + LV_COL[lv] + '" title="' + esc(tip) + '"><span class="hx5-n">' + svgI(LV_ICON[lv]) + '<b>' + n + '</b></span><span class="hx5-l">' + LV_NAME[lv] + '</span></button>';
     }
     function bt(act, cls, ic, label, n, dis, tip){
       return '<button type="button" class="hx4-bt ' + cls + '" data-act="' + act + '"' + (dis ? ' disabled' : '') + ' title="' + esc(tip) + '"><svg viewBox="0 0 24 24">' + ic + '</svg>' + label + (n ? '<em>' + n + '</em>' : '') + '</button>';
     }
-    host.innerHTML = '<div class="hx4-cd">'
-      + '<div class="hx4-hd"><div class="hx4-tt"><b>Flash Card</b></div><div class="hx4-bw">'
-      + (rw.length ? bt('rawan', 'o', I.drop, 'Rawan', nW, false, 'Latih kata rawan') : '')
-      + bt('review', 'p', I.play, 'Ulangi', nR, !rows.length, 'Review arti (flashcard)') + '</div></div>'
-      + '<div class="hx4-chs">'
-      + ch('filt', 'rawan', filt === 'rawan', '#FF8A1F', 'Rawan', c.rawan, TIER_DESC.rawan)
-      + ch('filt', 'stabil', filt === 'stabil', '#B39DFF', 'Stabil', c.stabil, TIER_DESC.stabil)
-      + ch('filt', 'kokoh', filt === 'kokoh', '#30D158', 'Kokoh', c.kokoh, TIER_DESC.kokoh)
-      + ch('filt', 'terbukti', filt === 'terbukti', '#FFD60A', 'Lengkap', c.terbukti, TIER_DESC.terbukti)
-      + '</div><div class="hx4-lg"><span><i style="background:#FF8A1F"></i>Rawan</span>›<span><i style="background:#B39DFF"></i>Stabil</span>›<span><i style="background:#30D158"></i>Kokoh</span>›<span><i style="background:#FFD60A"></i>Lengkap</span><em>isi label = progres</em></div></div>'
-      + '<div class="hx4-cd">'
-      + '<div class="hx4-hd"><div class="hx4-tt"><b>Spelling</b></div><div class="hx4-bw">'
-      + bt('test', 'p', I.pen, 'Ulangi', nE, !nE, 'Review ejaan (ketik kata)') + '</div></div>'
-      + '<div class="hx4-chs">'
-      + ch('spf', 'kuat', spF === 'kuat', '#30D158', 'Kuat', S.sp.kuat, SP_DESC.kuat)
-      + ch('spf', 'belum', spF === 'belum', '#9a9aa3', 'Belum', S.sp.belum, SP_DESC.belum)
-      + ch('spf', 'latih', spF === 'latih', '#5AA9FF', 'Latih', S.sp.latih, SP_DESC.latih)
-      + ch('spf', 'salah', spF === 'salah', '#FF5A4F', 'Salah', S.sp.salah, SP_DESC.salah)
-      + '</div><div class="hx4-lg"><span><i class="d g"></i>Belum</span><span><i class="d r"></i>Salah (n×)</span><span><i class="d b"></i>Beruntun (n)</span><span><i class="d k"></i>Kuat ✓</span><em>titik pojok kanan</em></div></div>';
+    function card(sys, name, sub, btns, counts, chips){
+      var bar = LV.slice().reverse().map(function(k){ return counts[k] ? '<i style="flex:' + counts[k] + ';background:' + LV_COL[k] + '"></i>' : ''; }).join('');
+      return '<div class="hx4-cd hx5-' + sys + '"><div class="hx4-hd"><div class="hx5-hd">' + svgI(SYS_ICON[sys], 'hx5-sys') + '<div class="hx4-tt"><b>' + name + '</b><small>' + sub + '</small></div></div><div class="hx4-bw">' + btns + '</div></div>'
+        + '<div class="hx5-bar">' + bar + '</div><div class="hx4-chs">' + chips + '</div></div>';
+    }
+    var spRows = rows.filter(needSp), nE2 = sessionSize((spRows.length || rows.length));
+    var spBad = all.filter(function(e){ return e.sp.st === 'salah'; });
+    var spCnt = { rawan: S.sp.salah, belum: S.sp.belum, stabil: S.sp.latih, kokoh: S.sp.kuat };
+    host.innerHTML = card('fc', 'Flash Card', 'arti',
+        (rw.length ? bt('rawan', 'o', LV_ICON.rawan, 'Rawan', nW, false, 'Latih arti yang Rawan') : '')
+        + bt('review', 'p', I.play, 'Ulangi', nR, !rows.length, 'Flashcard untuk kata yang sedang tampil'),
+        c, LV.map(function(k){ return ch('filt', k, filt === k, k, c[k], 'Flash Card ' + LV_NAME[k] + ': ' + TIER_DESC[k]); }).join(''))
+      + card('sp', 'Spelling', 'ejaan',
+        (spBad.length ? bt('sprawan', 'o', LV_ICON.rawan, 'Rawan', sessionSize(spBad.length), false, 'Latih ejaan yang Rawan') : '')
+        + bt('test', 'p', I.pen, 'Ulangi', rows.length ? nE2 : 0, !rows.length, 'Ketik kata yang sedang tampil'),
+        spCnt, LV.map(function(k){ return ch('spf', LV_SP[k], spF === LV_SP[k], k, spCnt[k], 'Spelling ' + LV_NAME[k] + ': ' + SP_DESC[LV_SP[k]]); }).join(''));
   }
 
   // ── rincian: kesegaran, kekuatan, per file ──────────────
   function suggest(S, all){
     var out = [], c = S.cnt;
-    if (c.rawan) out.push({ tone: 'o', t: '<b>' + c.rawan + ' kata rawan</b> perlu dilatih dulu', d: 'Pernah jatuh, sering salah, atau mulai lupa.', a: 'rawan', l: 'Latih' });
+    if (c.rawan) out.push({ tone: 'o', t: '<b>' + c.rawan + ' arti Rawan</b> perlu dilatih dulu', d: 'Pernah jatuh, sering salah, atau mulai lupa.', a: 'rawan', l: 'Latih' });
     var nSp = all.filter(needSp).length;
-    if (!window.wvSpOn()) { /* spelling dimatikan */ } else if (S.sp.salah) out.push({ tone: 'r', t: '<b>' + S.sp.salah + ' kata salah ejaan</b>', d: 'Tetap hafal — latih ejaannya di Review Ejaan.', a: 'testall', l: 'Ejaan' });
-    else if (nSp && window.wvSpOn()) out.push({ tone: 'y', t: '<b>' + nSp + ' kata</b> ejaannya belum kuat', d: 'Ketik katanya supaya benar-benar luar kepala.', a: 'testall', l: 'Ejaan' });
+    if (!window.wvSpOn()) { /* spelling dimatikan */ } else if (S.sp.salah) out.push({ tone: 'r', t: '<b>' + S.sp.salah + ' ejaan Rawan</b>', d: 'Tetap hafal, tinggal latih ejaannya.', a: 'testall', l: 'Ejaan' });
+    else if (nSp && window.wvSpOn()) out.push({ tone: 'y', t: '<b>' + nSp + ' kata</b> ejaannya belum Kokoh', d: 'Ketik katanya supaya benar-benar luar kepala.', a: 'testall', l: 'Ejaan' });
     if (S.fresh[3]) out.push({ tone: 'r', t: '<b>' + S.fresh[3] + ' kata</b> lebih dari 45 hari tidak diulang', d: 'Disegarkan sebelum terlupa.', a: 'stale', l: 'Ulangi' });
     var fs = FSETS.list.map(function(o){ var es = all.filter(function(e){ return inFile(e.v.word, o.f.id); }); return { o: o, s: stats(es, o.total) }; }).filter(function(x){ return x.s.n >= 5; });
     if (fs.length >= 2) {
       fs.sort(function(x, y){ return x.s.avg - y.s.avg; });
       out.push({ tone: 'b', t: 'File terlemah: <b>' + esc(fs[0].o.f.name) + '</b> (' + fs[0].s.avg + '%)', d: 'Rata-rata kekuatannya paling rendah.', a: 'fview', l: 'Lihat', fid: fs[0].o.f.id });
     }
-    if (!out.length) out.push({ tone: 'g', t: '<b>Hafalanmu aman</b>', d: 'Arti dan ejaan semua kata kuat. Ulangi ejaan sebelum 60 hari.', a: '', l: '' });
+    if (!out.length) out.push({ tone: 'g', t: '<b>Hafalanmu aman</b>', d: 'Arti dan ejaan semua kata aman. Ulangi ejaan sebelum 60 hari.', a: '', l: '' });
     return out.slice(0, 3);
   }
   function renderDet(S, all){
@@ -15099,74 +15120,52 @@ wvAfter('updateHome', function() { try { hv3Render(); } catch(e) {} });
   function fileRow(fid, name, color, total, full){
     var es = full.filter(function(e){ return inFile(e.v.word, fid); }), s = stats(es, total), c = s.cnt;
     if (!s.n) return '<div class="hx-fr off" data-fid="' + esc(fid) + '"><i class="hx-dot" style="background:' + color + '"></i><div class="hx-fr-t"><b>' + esc(name) + '</b><span>Belum ada kata hafal · 0/' + total + '</span></div><button type="button" class="sx-btn" data-act="fview">Lihat</button></div>';
-    var comp = [['terbukti', '#FFD60A'], ['kokoh', '#30D158'], ['stabil', '#B39DFF'], ['rawan', '#FF8A1F']].map(function(x){
-      return c[x[0]] ? '<i title="' + TIER_LABEL[x[0]] + ' ' + c[x[0]] + '" style="width:' + (c[x[0]] / s.n * 100).toFixed(2) + '%;background:' + x[1] + '"></i>' : '';
-    }).join('');
+    var comp = barSegs(c, s.n);
     return '<div class="hx-fr" data-fid="' + esc(fid) + '"><div class="hx-fr-h"><div class="hx-mr" style="--p:' + s.pct + ';--c:' + color + '"><b>' + s.pct + '<small>%</small></b></div>'
       + '<div class="hx-fr-t"><b>' + esc(name) + '</b><span>' + s.n + ' dari ' + total + ' hafal · kekuatan ' + s.avg + '%</span></div></div>'
       + '<div class="hx-tbar">' + comp + '</div>'
-      + '<div class="hx-fr-s"><span class="y">Lengkap <b>' + c.terbukti + '</b></span><span class="g">Kokoh <b>' + c.kokoh + '</b></span><span class="o">Rawan <b>' + c.rawan + '</b></span><span>Ejaan ✓ <b>' + s.sp.kuat + '</b></span></div>'
+      + '<div class="hx-fr-s"><span class="y">Lengkap <b>' + c.terbukti + '</b></span><span class="g">Kokoh <b>' + c.kokoh + '</b></span><span class="o">Rawan <b>' + c.rawan + '</b></span><span>Ejaan Kokoh <b>' + s.sp.kuat + '</b></span></div>'
       + '<div class="hx-fr-b"><button type="button" class="sx-btn" data-act="fview">Lihat</button><button type="button" class="sx-btn" data-act="freview">Arti</button><button type="button" class="sx-btn y" data-act="ftest">Ejaan</button></div></div>';
   }
 
   // ── daftar ──────────────────────────────────────────────
-  var TCOL = { rawan: '#FF8A1F', stabil: '#B39DFF', kokoh: '#30D158', terbukti: '#FFD60A' };
-  // Penanda arti: label tingkat + isi pil = progres menuju tingkat berikutnya.
+  // Progres menuju tingkat berikutnya: { t: tingkat, sub: angka singkat, p: 0..1, tip }
   function nextOf(e){
-    var iv = e.c.interval || 0, q = e.sp, st = Math.min(e.st, RECOVER);
+    var st = e.st;
     if (e.t === 'rawan') {
-      // Tampilkan syarat pulih yang BENAR-BENAR menahan kata ini (bukan hanya hitungan beruntun).
-      var reqs = [], cz = e.cz, h0 = e.c.hist || '', cnt0 = e.c.count || 0;
-      if (cz.indexOf('jatuh') >= 0) reqs.push({ p: st / RECOVER, lab: 'rawan ' + st + '/' + RECOVER, txt: RECOVER + '× benar beruntun (sekarang ' + st + ')' });
-      if (cz.indexOf('salah') >= 0) {
-        if (missIn(h0, 10) >= 2) {
-          var kk = 0, hh = h0; while (missIn(hh, 10) >= 2 && kk < 10) { hh += '1'; kk++; }
-          reqs.push({ p: 1 - kk / 10, lab: 'rawan · ' + kk + '× benar', txt: 'benar ' + kk + '× lagi supaya salah di 10 jawaban terakhir kurang dari 2' });
-        }
-        if (e.wr >= 2 && iv < 21) reqs.push({ p: iv / 21, lab: 'rawan ' + Math.min(iv, 21) + '/21h', txt: 'interval ≥ 21 hari (sekarang ' + iv + ')' });
-        if (e.wr >= 3 && cnt0 && e.wr / cnt0 >= .25 && e.st < RECOVER) reqs.push({ p: st / RECOVER, lab: 'rawan ' + st + '/' + RECOVER, txt: RECOVER + '× benar beruntun (sekarang ' + st + ')' });
-      }
-      if (cz.indexOf('lupa') >= 0) reqs.push({ p: Math.min(1, e.r / .8), lab: 'rawan · lupa', txt: 'ingatan ≥ 80% (sekarang ' + Math.round(e.r * 100) + '%) — ulangi kata ini' });
-      if (cz.indexOf('pin') >= 0) reqs.push({ p: 0, lab: 'rawan · tandai', txt: 'ditandai rawan manual — lepas tandanya' });
-      if (!reqs.length) return { t: 'rawan', p: 0, tip: 'Rawan.' };
-      reqs.sort(function(a, b){ return a.p - b.p; });
-      var pr = Math.min(.99, Math.max(0, reqs[0].p));
-      return { t: reqs[0].lab, p: pr, tip: 'Rawan — yang masih perlu: ' + reqs.map(function(r){ return r.txt; }).join('; ') + '. Setelah itu naik ke Stabil → Kokoh.' };
+      var cz = e.cz, tip = 'Flash Card Rawan: ' + cz.map(function(z){ return CZ_DESC[z]; }).join('; ');
+      if (cz.indexOf('pin') >= 0) return { t: 'rawan', sub: 'ditandai', p: 0, tip: tip };
+      if (cz.indexOf('jatuh') >= 0 || cz.indexOf('salah') >= 0) return { t: 'rawan', sub: Math.min(st, RECOVER) + '/' + RECOVER, p: Math.min(.99, st / RECOVER), tip: tip };
+      return { t: 'rawan', sub: 'lupa', p: Math.min(.99, e.r / .8), tip: tip };
     }
-    if (e.t === 'stabil') return { t: 'stabil ' + Math.min(iv, 21) + '/21h', p: Math.min(1, iv / 21), tip: 'Stabil — menuju Kokoh: interval ≥ 21 hari (sekarang ' + iv + '), ingatan ≥ 85%, jarang salah.' };
-    if (e.t === 'kokoh') return { t: 'kokoh', p: Math.min(1, q.streak / SP_STREAK), tip: 'Kokoh — menuju Lengkap: ejaan kuat (' + SP_STREAK + '× benar beruntun di ≥' + SP_DAYS + ' hari).' };
-    return { t: 'lengkap', p: 1, tip: 'Lengkap — arti hafal + ejaan kuat.' };
+    if (e.t === 'belum') return { t: 'belum', sub: Math.min(st, RECOVER) + '/' + RECOVER, p: Math.min(.99, st / RECOVER), tip: 'Flash Card Belum: ' + RECOVER + '× benar beruntun untuk ke Stabil' };
+    if (e.t === 'stabil') return { t: 'stabil', sub: Math.min(st, KOKOH_STREAK) + '/' + KOKOH_STREAK, p: Math.min(.99, st / KOKOH_STREAK), tip: 'Flash Card Stabil: ' + KOKOH_STREAK + '× benar beruntun untuk ke Kokoh' };
+    return { t: 'kokoh', sub: '✓', p: 1, tip: 'Flash Card Kokoh' };
+  }
+  function spNext(e){
+    var q = e.sp, t = SP_LV[q.st];
+    if (q.st === 'belum') return { t: t, sub: '', p: 0, tip: 'Spelling Belum: belum pernah diketik' };
+    if (q.st === 'salah') return { t: t, sub: q.fails + '×', p: 0, tip: 'Spelling Rawan: salah ' + q.fails + '×' };
+    if (q.st === 'latih') return { t: t, sub: q.streak + '/' + SP_STREAK, p: Math.min(.95, q.streak / SP_STREAK), tip: 'Spelling Stabil: menuju Kokoh' };
+    return { t: t, sub: q.due ? 'ulang' : '✓', p: 1, tip: 'Spelling Kokoh' + (q.due ? ' (sudah waktunya diulang)' : '') };
+  }
+  function pill(sys, n){
+    return '<span class="hx5-p ' + sys + '" style="--c:' + LV_COL[n.t] + ';--p:' + Math.round(n.p * 100) + '" title="' + esc(n.tip) + '"><i></i>' + svgI(SYS_ICON[sys]) + '<b>' + LV_NAME[n.t] + '</b><small>' + n.sub + '</small></span>';
   }
   function chk(ok, txt){ return '<li class="' + (ok ? 'ok' : 'no') + '"><i></i><span>' + txt + '</span></li>'; }
   function pathHTML(e){
-    var iv = e.c.interval || 0, q = e.sp, arti = (e.t === 'kokoh' || e.t === 'terbukti');
-    var a = '<div class="hx4-pth"><div class="hx4-pt"><b>Arti → Kokoh</b><small class="' + (arti ? 'ok' : '') + '">' + (arti ? 'tercapai ✓' : 'belum') + '</small></div><ul>'
-      + chk(!e.cz.length, e.cz.length ? 'Riwayat bermasalah: ' + e.cz.map(function(z){ return CZ_SHORT[z]; }).join(', ') : 'Bebas riwayat bermasalah')
-      + (e.cz.length ? chk(e.st >= RECOVER, 'Pulih: benar beruntun ' + Math.min(e.st, RECOVER) + '/' + RECOVER) : '')
-      + chk(iv >= 21, 'Interval ≥ 21 hari (sekarang ' + iv + ')')
-      + chk(e.r >= .85, 'Ingatan ≥ 85% (sekarang ' + Math.round(e.r * 100) + '%)')
-      + chk(e.wr <= 1 || e.st >= 6, 'Jarang salah (' + e.wr + '×) atau beruntun ≥ 6 (' + e.st + ')')
+    var iv = e.c.interval || 0, q = e.sp;
+    function ladder(cur){ return '<div class="hx5-ld">' + LV.map(function(k){ return '<span class="' + (k === cur ? 'on' : '') + '" style="--c:' + LV_COL[k] + '">' + svgI(LV_ICON[k]) + LV_NAME[k] + '</span>'; }).join('') + '</div>'; }
+    var a = '<div class="hx4-pth"><div class="hx4-pt">' + svgI(SYS_ICON.fc) + '<b>Flash Card</b><small>syarat Kokoh</small></div>' + ladder(e.t) + '<ul>'
+      + chk(!e.cz.length, e.cz.length ? 'Keluar dari Rawan: ' + e.cz.map(function(z){ return CZ_SHORT[z]; }).join(', ') : 'Tidak Rawan')
+      + chk(e.st >= KOKOH_STREAK || (e.st >= RECOVER && iv >= 21 && e.r >= .85), 'Benar beruntun ' + Math.min(e.st, KOKOH_STREAK) + '/' + KOKOH_STREAK + ' (cukup ' + RECOVER + ' jika jarak ulang ≥ 21 hari)')
       + '</ul></div>';
-    var j = '<div class="hx4-pth"><div class="hx4-pt"><b>Ejaan → Kuat</b><small class="' + (q.st === 'kuat' ? 'ok' : '') + '">' + (q.st === 'kuat' ? 'tercapai ✓' : 'belum') + '</small></div><ul>'
+    var j = '<div class="hx4-pth sp-el"><div class="hx4-pt">' + svgI(SYS_ICON.sp) + '<b>Spelling</b><small>syarat Kokoh</small></div>' + ladder(SP_LV[q.st]) + '<ul>'
       + chk(q.streak >= SP_STREAK, 'Benar beruntun ' + Math.min(q.streak, SP_STREAK) + '/' + SP_STREAK)
-      + chk(q.days >= SP_DAYS, 'Di hari berbeda ' + Math.min(q.days, SP_DAYS) + '/' + SP_DAYS)
+      + (q.streak >= SP_STREAK ? '' : '<li class="in2"><i></i><span>Bisa diselesaikan hari ini juga</span></li>')
       + (q.fails ? '<li class="in"><i></i><span>Salah ejaan total ' + q.fails + '×' + (q.w ? ' · terakhir "' + esc(q.w) + '"' : '') + '</span></li>' : '')
       + '</ul></div>';
     return '<div class="hx4-paths">' + a + j + '</div>';
-  }
-  function tierTag(e){
-    if (e.t === 'rawan') {
-      var k = e.cz[0], t = (k === 'jatuh') ? 'jatuh ' + e.ex + '×' : CZ_SHORT[k];
-      return '<span class="hx-tier hx-t-rawan" title="' + esc(e.cz.map(function(z){ return CZ_LABEL[z]; }).join(', ')) + '">' + t + (e.cz.length > 1 ? ' +' + (e.cz.length - 1) : '') + '</span>';
-    }
-    if (e.t === 'terbukti') return '<span class="hx-tier hx-t-terbukti" title="Arti hafal + ejaan kuat">lengkap</span>';
-    if (e.t === 'kokoh') return '<span class="hx-tier hx-t-kokoh" title="' + esc(TIER_DESC.kokoh) + '">kokoh</span>';
-    return '';
-  }
-  function spTag(e){
-    var q = e.sp, t = q.st === 'kuat' ? 'ejaan ✓' : q.st === 'belum' ? 'arti saja' : q.st === 'salah' ? 'salah ejaan' : (q.streak >= SP_STREAK ? 'hari ' + q.days + '/' + SP_DAYS : 'ejaan ' + q.streak + '/' + SP_STREAK);
-    if (q.st === 'kuat' && q.due) t = 'ulang ejaan';
-    return '<span class="hx-sp s-' + q.st + '" title="' + esc(SP_DESC[q.st]) + '">' + t + '</span>';
   }
   function partsHTML(e){
     var P = e.parts, it = [['Ejaan', P.V, 25], ['Interval', P.I, 25], ['Akurasi', P.A, 20], ['Beruntun', P.S, 10], ['Ingatan', P.R, 10], ['Bersih', P.C, 10]];
@@ -15195,7 +15194,7 @@ wvAfter('updateHome', function() { try { hv3Render(); } catch(e) {} });
   function verText(e){
     var q = e.sp;
     if (q.st === 'belum') return 'belum pernah diketik';
-    var t = q.st === 'kuat' ? 'kuat ✓' : q.streak + '/' + SP_STREAK + ' beruntun · hari ' + Math.min(q.days, SP_DAYS) + '/' + SP_DAYS;
+    var t = q.st === 'kuat' ? 'Kokoh ✓' : q.streak + '/' + SP_STREAK + ' beruntun';
     return t + (q.fails ? ' · salah ' + q.fails + '×' : '') + (q.st === 'salah' && q.w ? ' · terakhir "' + q.w + '"' : '');
   }
   function rowHTML(e){
@@ -15204,16 +15203,14 @@ wvAfter('updateHome', function() { try { hv3Render(); } catch(e) {} });
     var hideM = mask === 'meaning' && !revealed[v.word], hideW = mask === 'word' && !revealed[v.word];
     var lead = selMode
       ? '<span class="hx-ck"><i><svg viewBox="0 0 24 24"><path d="M5 13l4 4L19 7"/></svg></i></span>'
-      : '<span class="hx4-sc" style="--p:' + e.sc + ';--c:' + scColor(e.sc) + '" title="Kekuatan hafalan"><span>' + e.sc + '</span></span>';
-    var q = e.sp, nx = nextOf(e);
-    var dotInner = q.st === 'salah' ? '<b>' + Math.min(q.fails, 99) + '</b>' : q.st === 'latih' ? '<b>' + Math.min(q.streak, 99) + '</b>' : q.st === 'kuat' ? '<svg viewBox="0 0 24 24">' + I.check + '</svg>' : '';
-    var h = '<div class="settings-card hx-item' + (e.t === 'rawan' ? ' rw' : '') + (isOpen ? ' open' : '') + (isSel ? ' sel' : '') + '" data-w="' + w + '">'
+      : '<span class="hx4-sc" style="--p:' + e.sc + ';--c:#E6E9F0" title="Kekuatan hafalan"><span>' + e.sc + '</span></span>';
+    var q = e.sp;
+    var h = '<div class="settings-card hx-item' + (e.t === 'rawan' || q.st === 'salah' ? ' rw' : '') + (isOpen ? ' open' : '') + (isSel ? ' sel' : '') + '" data-w="' + w + '">'
       + '<div class="hx-row hx4-r" data-act="tap">' + lead
       + '<div class="hx4-main"><div class="hx4-w"><span class="hx-t' + (hideW ? ' hx-blur' : '') + '">' + w + '</span>'
       + (fv[v.word] ? '<svg class="hx-star" viewBox="0 0 24 24">' + I.star + '</svg>' : '') + '</div>'
-      + '<div class="hx4-m">' + wvPosHTML(v) + '<span class="hx4-mt' + (hideM ? ' hx-blur' : '') + '">' + esc(v.meaning || '') + '</span></div></div>'
-      + '<div class="hx4-tg"><span class="hx4-dot s-' + q.st + '" title="' + esc('Ejaan — ' + SP_DESC[q.st] + (q.fails ? ' · salah ' + q.fails + '×' : '') + (q.st === 'latih' ? ' · beruntun ' + q.streak : '')) + '">' + dotInner + '</span>'
-      + '<span class="hx4-t t-' + e.t + '" style="--c:' + TCOL[e.t] + ';--p:' + Math.round(nx.p * 100) + '" title="' + esc(nx.tip) + '"><i></i><b>' + nx.t + '</b></span></div>'
+      + '<div class="hx4-m">' + wvPosHTML(v) + '<span class="hx4-mt' + (hideM ? ' hx-blur' : '') + '">' + esc(v.meaning || '') + '</span></div>' + (isOpen || mask !== 'off' ? '' : window.wvNoteHTML(v.word)) + '</div>'
+      + '<div class="hx4-tg">' + pill('fc', nextOf(e)) + (window.wvSpOn() ? pill('sp', spNext(e)) : '') + '</div>'
       + '</div>';
     if (isOpen && !selMode) {
       var nt = notes()[v.word], pm = pins();
@@ -15224,7 +15221,7 @@ wvAfter('updateHome', function() { try { hv3Render(); } catch(e) {} });
         + (nt ? '<div class="hx-nt">' + esc(nt) + '</div>' : '')
         + causeLines(e) + pathHTML(e)
         + partsHTML(e) + histHTML(e)
-        + '<div class="hx-chips"><span>Tingkat <b class="hx-tb-' + e.t + '">' + TIER_LABEL[e.t] + '</b></span><span>Kekuatan <b>' + e.sc + '%</b></span><span>Ejaan <b>' + verText(e) + '</b></span><span>Ingatan <b>' + Math.round(e.r * 100) + '%</b></span><span>Interval <b>' + (e.c.interval || 0) + ' hari</b></span><span>Diulang <b>' + (e.c.count || 0) + '×</b></span><span>Salah <b>' + e.wr + '×</b></span><span>Jatuh <b>' + e.ex + '×</b></span><span>Terakhir <b>' + ago(e.d) + '</b></span>'
+        + '<div class="hx-chips"><span>Flash Card <b style="color:' + LV_COL[e.t] + '">' + TIER_LABEL[e.t] + '</b></span><span class="sp-el">Spelling <b style="color:' + LV_COL[SP_LV[q.st]] + '">' + LV_NAME[SP_LV[q.st]] + '</b></span><span>Kekuatan <b>' + e.sc + '%</b></span><span>Ejaan <b>' + verText(e) + '</b></span><span>Ingatan <b>' + Math.round(e.r * 100) + '%</b></span><span>Interval <b>' + (e.c.interval || 0) + ' hari</b></span><span>Diulang <b>' + (e.c.count || 0) + '×</b></span><span>Salah <b>' + e.wr + '×</b></span><span>Jatuh <b>' + e.ex + '×</b></span><span>Terakhir <b>' + ago(e.d) + '</b></span>'
         + files.map(function(o){ return '<span class="hx-fchip"><i style="background:' + fileColor(o.f.id) + '"></i>' + esc(o.f.name) + '</span>'; }).join('') + '</div>'
         + '<div class="hx-btns">'
         + '<button type="button" class="sx-btn p" data-act="wreview"><svg viewBox="0 0 24 24">' + I.play + '</svg> Ulangi arti</button>'
@@ -15233,7 +15230,7 @@ wvAfter('updateHome', function() { try { hv3Render(); } catch(e) {} });
         + (v.example && v.example.trim() ? '<button type="button" class="sx-btn" data-act="ex"><svg viewBox="0 0 24 24">' + I.chat + '</svg> Contoh</button>' : '')
         + '<button type="button" class="sx-btn" data-act="note"><svg viewBox="0 0 24 24">' + I.note + '</svg> ' + (nt ? 'Ubah catatan' : 'Catatan') + '</button>'
         + '<button type="button" class="sx-btn" data-act="fav"><svg viewBox="0 0 24 24">' + I.star + '</svg> ' + (fv[v.word] ? 'Lepas' : 'Favorit') + '</button>'
-        + '<button type="button" class="sx-btn" data-act="pin"><svg viewBox="0 0 24 24">' + I.drop + '</svg> ' + (pm[v.word] ? 'Lepas rawan' : 'Tandai rawan') + '</button>'
+        + '<button type="button" class="sx-btn" data-act="pin"><svg viewBox="0 0 24 24">' + I.drop + '</svg> ' + (pm[v.word] ? 'Lepas rawan' : 'Tandai Rawan') + '</button>'
         + '<button type="button" class="sx-btn" data-act="relearn"><svg viewBox="0 0 24 24">' + I.undo + '</svg> Belajar lagi</button>'
         + '</div></div>';
     }
@@ -15256,8 +15253,9 @@ wvAfter('updateHome', function() { try { hv3Render(); } catch(e) {} });
     var shown = rows.slice(0, limit), html = '', lastL = null, alpha = (sort === 'az' || sort === 'za');
     var cnt = {};
     if (alpha) rows.forEach(function(e){ var L = letterOf(e.v.word); cnt[L] = (cnt[L] || 0) + 1; });
-    var desc = causeF ? CZ_LABEL[causeF].toLowerCase() : (filt !== 'all' ? TIER_DESC[filt] : (spF ? SP_DESC[spF] : ''));
-    var info = '<div class="hx-count"><span><b>' + rows.length + '</b> kata' + (rows.length !== all.length ? ' dari ' + all.length : '') + (desc ? ' · ' + desc : '') + (freshF >= 0 ? ' · diulang ' + FRESH[freshF][0] + ' hari lalu' : '') + (untested ? ' · ejaan belum kuat' : '') + (batch > 0 && rows.length > batch ? ' · ' + Math.ceil(rows.length / batch) + ' sesi' : '') + '</span>'
+    function tag(sys, lv, act, f){ return ' <button type="button" class="hx5-tag" data-act="' + act + '" data-f="' + f + '" style="--c:' + (LV_COL[lv] || '#FFD60A') + '" title="Lepas filter">' + svgI(SYS_ICON[sys]) + (LV_NAME[lv] || 'Lengkap') + ' ✕</button>'; }
+    var tags = (filt !== 'all' ? tag('fc', filt, 'filt', filt) : '') + (spF ? tag('sp', SP_LV[spF], 'spf', spF) : '');
+    var info = '<div class="hx-count"><span><b>' + rows.length + '</b> kata' + (rows.length !== all.length ? ' dari ' + all.length : '') + tags + (freshF >= 0 ? ' · diulang ' + FRESH[freshF][0] + ' hari lalu' : '') + (untested ? ' · ejaan belum Kokoh' : '') + (!tags && batch > 0 && rows.length > batch ? ' · ' + Math.ceil(rows.length / batch) + ' sesi' : '') + '</span>'
       + '<span class="hx-step" title="Kata per sesi"><button type="button" data-act="batch" data-dir="-1" aria-label="Kurangi">−</button><button type="button" class="hx-sv" data-act="batch" data-v="x" title="Atur angka sendiri"><i>/sesi</i><b>' + (batch > 0 ? batch : 'Semua') + '</b></button><button type="button" data-act="batch" data-dir="1" aria-label="Tambah">+</button></span>'
       + '<button type="button" class="hx4-ic" data-act="copy" title="Salin &amp; bagikan" aria-label="Salin"><svg viewBox="0 0 24 24">' + I.copy + '</svg></button></div>';
     shown.forEach(function(e){
@@ -15546,7 +15544,7 @@ wvAfter('updateHome', function() { try { hv3Render(); } catch(e) {} });
     var c = state.learned[word]; if (!c) return;
     var now = Date.now(), h = typeof c.hist === 'string' ? c.hist : '';
     if (c.exits == null) c.exits = c.lapses || 0;
-    if (c.streak == null) c.streak = c.repetitions || 0;
+    if (c.streak == null) c.streak = c.count ? (c.repetitions || 0) : 0;
     // Ejaan = jalur TERPISAH dari flashcard: lulus maupun gagal hanya mengubah status ejaan (sp) dan tanda verifikasi.
     // Hitungan/riwayat/beruntun/terakhir-dilihat milik flashcard (arti) tidak disentuh dari sini.
     spMark(word, kind === 'pass' ? 'pass' : 'fail', ans);
@@ -15613,8 +15611,8 @@ wvAfter('updateHome', function() { try { hv3Render(); } catch(e) {} });
     var sq = spState(state.learned && state.learned[w], Date.now()), req = Q.rq[w] ? '<span class="qz-rq">ULANG</span>' : '';
     var pips = '';
     for (var pi = 0; pi < SP_STREAK; pi++) pips += '<i class="' + (pi < sq.streak ? 'on' : '') + '"></i>';
-    var stl = { kuat: 'Kuat ✓', belum: 'Belum dites', latih: 'Dilatih', salah: 'Salah ' + sq.fails + '×' }[sq.st];
-    var stat = '<div class="qz-st s-' + sq.st + '"><span class="qz-pips">' + pips + '</span><b>' + stl + '</b><small>' + (sq.st === 'kuat' ? 'ejaan kuat' : Math.min(sq.streak, SP_STREAK) + '/' + SP_STREAK + ' beruntun · hari ' + Math.min(sq.days, SP_DAYS) + '/' + SP_DAYS) + '</small>' + req + '</div>';
+    var stl = LV_NAME[SP_LV[sq.st]] + (sq.st === 'salah' ? ' ' + sq.fails + '×' : '');
+    var stat = '<div class="qz-st s-' + sq.st + '" style="--c:' + LV_COL[SP_LV[sq.st]] + '"><span class="qz-pips">' + pips + '</span><b>' + stl + '</b><small>' + (sq.st === 'kuat' ? 'sudah lancar' : Math.min(sq.streak, SP_STREAK) + '/' + SP_STREAK + ' beruntun') + '</small>' + req + '</div>';
     return '<div class="qz-card">' + stat + '<div class="qz-lab">Apa bahasa Inggrisnya?</div>'
       + '<div class="qz-q">' + esc(v.meaning) + '</div>'
       + (typeof wvPosHTML === 'function' ? '<div class="qz-pos">' + wvPosHTML(v) + '</div>' : '') + '</div>'
@@ -15622,7 +15620,7 @@ wvAfter('updateHome', function() { try { hv3Render(); } catch(e) {} });
       + '<div class="qz-inw"><input id="qzIn" class="qz-in" type="text" inputmode="text" enterkeyhint="done" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="Ketik jawabanmu…" value="' + esc(Q.ans) + '"></div>'
       + '<div class="qz-row"><button type="button" class="qz-b" data-q="hint"' + (Q.hint ? ' disabled' : '') + '>Petunjuk</button><button type="button" class="qz-b" data-q="skip">Tidak tahu</button></div>'
       + '<button type="button" class="qz-b p" data-q="check">Periksa jawaban</button>'
-      + '<div class="qz-note">' + (Q.hint ? 'Pakai petunjuk → tidak dihitung.' : 'Mode ketat: ejaan harus persis. Kuat = ' + SP_STREAK + '× benar beruntun di ≥' + SP_DAYS + ' hari.') + '</div>';
+      + '<div class="qz-note">' + (Q.hint ? 'Pakai petunjuk → tidak dihitung.' : 'Mode ketat: ejaan harus persis. Kokoh = ' + SP_STREAK + '× benar beruntun.') + '</div>';
   }
   function qzFb(){
     var e = Q.items[Q.i], v = e.v, r = Q.res;
@@ -15630,9 +15628,11 @@ wvAfter('updateHome', function() { try { hv3Render(); } catch(e) {} });
     var ttl = r === 'ok' ? 'Benar!' : r === 'near' ? 'Hampir benar' : (Q.ans ? 'Belum tepat' : 'Tidak apa-apa');
     var sub = Q.hint ? (r === 'ok' ? 'Pakai petunjuk — tidak dihitung. Besok diuji lagi tanpa petunjuk.' : 'Pakai petunjuk — tidak dihitung. Kata ini diulang lagi di akhir sesi dan masuk latihan ejaan.') : r === 'ok' ? spInfo(v.word) : r === 'near' ? 'Ejaan kurang tepat — masuk Review Ejaan, kata tetap hafal.' : 'Masuk Review Ejaan — kata tetap hafal.';
     return '<div class="qz-fb ' + r + '"><div class="qz-ic">' + ic + '</div><div><b>' + ttl + '</b><small>' + sub + '</small></div></div>'
+      + (Q.lv ? '<div class="hx5-mv">' + svgI(SYS_ICON.sp) + '<span style="--c:' + LV_COL[Q.lv.a] + '">' + LV_NAME[Q.lv.a] + '</span>' + (Q.lv.a !== Q.lv.b ? '<em>→</em><span style="--c:' + LV_COL[Q.lv.b] + '">' + LV_NAME[Q.lv.b] + '</span>' : '<small>tingkat tetap</small>') + '</div>' : '')
       + '<div class="qz-card"><div class="qz-lab">Jawaban yang benar</div><div class="qz-ans">' + esc(v.word) + '</div>'
       + (v.pronunciation ? '<div class="qz-pr2">[' + esc(v.pronunciation) + ']</div>' : '')
       + '<div class="qz-mean">' + esc(v.meaning) + '</div>'
+      + window.wvNoteHTML(v.word)
       + (Q.ans && r !== 'ok' ? '<div class="qz-your">Jawabanmu: ' + diffHTML(Q.ans, v.word) + '</div>' : '') + '</div>'
       + (v.example && v.example.trim() ? '<div class="qz-ex">' + esc(v.example) + (v.exampleId && v.exampleId.trim() ? '<small>' + esc(v.exampleId) + '</small>' : '') + '</div>' : '')
       + '<div class="qz-row"><button type="button" class="qz-b" data-q="speak"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px">' + I.spk + '</svg> Dengar</button>'
@@ -15643,7 +15643,7 @@ wvAfter('updateHome', function() { try { hv3Render(); } catch(e) {} });
   }
   function qzSummary(){
     var QC = qzCounts(), n = QC.n, ok = QC.ok, bad = QC.bad, help = QC.help, pct = Math.round(ok / n * 100);
-    var verdict = pct >= 80 ? 'Ejaanmu kuat. Terus ulang sampai Lengkap.' : pct >= 50 ? 'Lumayan. Latih ejaan yang salah lalu ulangi.' : 'Banyak ejaan yang belum tepat. Latih lagi, kata tetap aman di Hafal.';
+    var verdict = pct >= 80 ? 'Ejaanmu kuat. Terus ulang sampai semua Kokoh.' : pct >= 50 ? 'Lumayan. Latih ejaan yang salah lalu ulangi.' : 'Banyak ejaan yang belum tepat. Latih lagi, kata tetap aman di Hafal.';
     var col = pct >= 80 ? '#30D158' : pct >= 50 ? '#FFD60A' : '#FF8A1F';
     var h = '<div class="qz-sum"><div class="qz-ring" style="--p:' + pct + ';--c:' + col + '"><b>' + pct + '<small>%</small></b></div><div class="qz-sv"><b>' + ok + ' dari ' + n + ' lulus</b><span>' + verdict + '</span></div></div>'
       + '<div class="qz-chips"><span class="g">✓ Benar <b>' + ok + '</b></span><span class="y">Dibantu <b>' + help + '</b></span><span class="r">✗ Gagal <b>' + bad + '</b></span><span>🔥 Terbaik <b>' + Q.best + '</b></span></div>';
@@ -15655,7 +15655,13 @@ wvAfter('updateHome', function() { try { hv3Render(); } catch(e) {} });
       + '<button type="button" class="qz-b p" data-q="done">Selesai</button>';
     return h;
   }
+  function spLvOf(w){ return SP_LV[spState(state.learned && state.learned[w], Date.now()).st]; }
   function qzCommit(e, kind){
+    var w0 = e.v.word, before = spLvOf(w0);
+    qzApply(e, kind);
+    Q.lv = { a: before, b: spLvOf(w0) };
+  }
+  function qzApply(e, kind){
     var w = e.v.word, again = !!(Q.rq[w] || Q.rh[w]);
     if (kind === 'pass') { if (!again) mark(w, 'pass'); Q.ok.push(e); Q.combo++; if (Q.combo > Q.best) Q.best = Q.combo; }
     else if (kind === 'help' || kind === 'helpbad') {
@@ -15723,13 +15729,13 @@ wvAfter('updateHome', function() { try { hv3Render(); } catch(e) {} });
     switch (act) {
       case 'tab': window.setHafalViewMode(t.getAttribute('data-l')); break;
       case 'filt':
-        var f = t.getAttribute('data-f'); filt = (filt === f) ? 'all' : f; if (filt === 'all' && f === 'all') { /* tile "Semua" = reset tingkat */ }
+        var f = t.getAttribute('data-f'); filt = (filt === f) ? 'all' : f; if (filt !== 'all') spF = ''; if (filt === 'all' && f === 'all') { /* tile "Semua" = reset tingkat */ }
         if (filt !== 'rawan') causeF = '';
         limit = STEP; render(); break;
       case 'status': filt = t.getAttribute('data-v'); if (filt !== 'rawan') causeF = ''; limit = STEP; render(); break;
       case 'cause': break;
       case 'fresh': var fi = parseInt(t.getAttribute('data-v'), 10); freshF = (freshF === fi) ? -1 : fi; limit = STEP; render(); break;
-      case 'spf': var sv = t.getAttribute('data-f') || t.getAttribute('data-v'); spF = (sv === 'all' || spF === sv) ? '' : sv; limit = STEP; render(); break;
+      case 'spf': var sv = t.getAttribute('data-f') || t.getAttribute('data-v'); spF = (sv === 'all' || spF === sv) ? '' : sv; if (spF && t.getAttribute('data-f')) filt = 'all'; limit = STEP; render(); break;
       case 'untested': untested = !untested; limit = STEP; render(); break;
       case 'sort': sort = t.getAttribute('data-v'); lset('sort', sort); render(); break;
       case 'mask': mask = t.getAttribute('data-v'); revealed = {}; render(); break;
@@ -15741,7 +15747,7 @@ wvAfter('updateHome', function() { try { hv3Render(); } catch(e) {} });
       case 'ftest': var fr3 = t.closest('[data-fid]'); if (fr3) { var fid3 = fr3.getAttribute('data-fid'); startTest(fileEntries(fid3), 'Ejaan · ' + fileName(fid3)); } break;
       case 'det': detOpen = !detOpen; lset('det', detOpen ? '1' : '0'); if (cache) renderDet(cache.S, cache.full); break;
       case 'info':
-        appAlert('Cara hitung persen\n\n• ARTI (flashcard) menentukan kata masuk/keluar Hafal. EJAAN (ketik kata) adalah jalur terpisah: salah ejaan TIDAK mengeluarkan kata dari Hafal, hanya masuk Review Ejaan.\n\n• Ejaan KUAT = benar ' + SP_STREAK + '× beruntun tanpa petunjuk di ≥' + SP_DAYS + ' hari berbeda. Salah sekali = hitung ulang dari nol.\n\n• LENGKAP = arti hafal (tanpa riwayat bermasalah) + ejaan kuat. Lingkaran: kata Lengkap dihitung penuh, kata hafal lain maksimal 60%, belum hafal 0. 100% hanya jika SEMUA kata Lengkap.\n\n• Angka di tiap kata = kekuatan (0–100): Ejaan 25 + Interval 25 + Akurasi 20 + Beruntun 10 + Ingatan 10 + Bersih 10.\n\n• Rawan = (arti) pernah jatuh & belum pulih, sering salah, mulai lupa, atau kamu tandai. Kokoh = arti kuat tapi ejaan belum lengkap.'); break;
+        appAlert('Cara membaca tingkat\n\nFlash Card (arti) dan Spelling (ejaan) dinilai terpisah, dengan nama tingkat yang sama.\n\n▲ RAWAN: bermasalah, keluar setelah 3× benar beruntun\n◌ BELUM: arti belum 3× benar beruntun / ejaan belum pernah diketik\n◐ STABIL: sedang menguat\n✓ KOKOH: arti 5× benar beruntun (cukup 3× jika jarak ulang ≥ 21 hari) / ejaan 3× benar beruntun\n\nLENGKAP = Kokoh di keduanya.\nSalah ejaan tidak mengeluarkan kata dari Hafal.\n\nAngka lingkaran = kekuatan hafalan (0–100).', 'TINGKAT HAFALAN'); break;
       case 'resetf': filt = 'all'; spF = ''; favOnly = false; fileF = ''; query = ''; causeF = ''; freshF = -1; untested = false; var si = $('hafalSearchInput'); if (si) si.value = ''; try { hxSyncSearch(); } catch(e2) {} render(); break;
       case 'start': showTab('home'); break;
       case 'more': window.loadMoreHafalWords(); break;
@@ -15769,6 +15775,8 @@ wvAfter('updateHome', function() { try { hv3Render(); } catch(e) {} });
         var rw0 = rawanRows(cache ? cache.all : []).sort(function(a, b){ return (b.wr - a.wr) || (a.sa - b.sa); });
         if (!rw0.length) { toast('Tidak ada kata rawan. Mantap!'); break; }
         startReview(rw0, scopeTitle(causeF ? 'Latih ' + CZ_LABEL[causeF] : 'Latih Rawan'), { mode: 'rawan' }); break;
+      case 'sprawan':
+        startTest((cache ? cache.all : []).filter(function(x){ return x.sp.st === 'salah'; }), scopeTitle('Latih Ejaan Rawan')); break;
       case 'pin':
         if (w) { var pm = pins(), pOn = !pm[w]; if (pOn) pm[w] = 1; else delete pm[w]; lset('pins', JSON.stringify(pm));
           toast(pOn ? '"' + w + '" ditandai rawan.' : 'Tanda rawan dilepas.'); render(null, true); } break;
@@ -17085,7 +17093,7 @@ body.wv-has-wallpaper.wv-cardmode-hitam .wfx-hero,body.wv-has-wallpaper.wv-cardm
   function curCf(){ return (typeof cfSession !== 'undefined' && cfSession && cfSession.words) ? cfSession.words[cfSession.idx] : null; }
   function cfActive(){ var s = $('screenCustomFlash'); return !!(s && s.classList.contains('active')); }
   function notes(){ try { return JSON.parse(localStorage.getItem('vocabku_notes') || '{}') || {}; } catch(e){ return {}; } }
-  function saveNote(w, v){ var m = notes(); v = (v || '').trim(); if (v) m[w] = v; else delete m[w]; try { localStorage.setItem('vocabku_notes', JSON.stringify(m)); } catch(e){} }
+  function saveNote(w, v){ var m = notes(); v = (v || '').trim(); if (v) m[w] = v; else delete m[w]; try { localStorage.setItem('vocabku_notes', JSON.stringify(m)); } catch(e){ window.wvNoteFail(); } }
   function favs(){ try { return JSON.parse(localStorage.getItem('vocabku_favorites') || '{}') || {}; } catch(e){ return {}; } }
   function star(on){ return '<svg viewBox="0 0 24 24" width="1em" height="1em" style="vertical-align:-0.15em;flex-shrink:0" fill="' + (on ? 'currentColor' : 'none') + '" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><polygon points="12,2 15,9 22,9.5 17,14.5 18.5,22 12,18 5.5,22 7,14.5 2,9.5 9,9"/></svg>'; }
 
@@ -17109,19 +17117,18 @@ body.wv-has-wallpaper.wv-cardmode-hitam .wfx-hero,body.wv-has-wallpaper.wv-cardm
   function noteLine(){
     var l = $('cfCardNoteLine');
     if (!l) {
-      var ex = document.querySelector('#screenCustomFlash .card-extras'); if (!ex) return null;
-      l = document.createElement('div'); l.id = 'cfCardNoteLine';
-      l.style.cssText = 'display:none;margin:8px 16px 0;padding:9px 12px;border-radius:var(--r-sm);border:var(--border-w) dashed var(--border-light);color:var(--text2);font-size:12.5px;line-height:1.5;text-align:left';
-      ex.parentNode.insertBefore(l, ex.nextSibling);
+      var f = $('cfCardFiles'); if (!f) return null;
+      l = document.createElement('button'); l.type = 'button'; l.id = 'cfCardNoteLine'; l.className = 'wv-note wv-note-card'; l.title = 'Ketuk untuk mengubah';
+      l.onclick = function(){ window.cfEditNote(); };
+      f.parentNode.insertBefore(l, f);
     }
     return l;
   }
   function refreshNote(){
-    var l = noteLine(), fc = $('cfFlashcard'); if (!l) return;
+    var l = noteLine(); if (!l) return;
     var w = curCf(), n = w && notes()[w.word];
-    var flipped = fc && fc.classList.contains('flipped');
-    l.style.display = (n && flipped) ? '' : 'none';
-    if (n) l.textContent = 'Catatan: ' + n;
+    l.style.display = n ? '' : 'none';
+    l.innerHTML = n ? window.wvNoteInner(n) : '';
     var b = $('cfNoteBtn'); if (b) b.style.color = n ? 'var(--gold)' : '';
   }
   window.cfEditNote = function(){
@@ -18057,6 +18064,63 @@ body:not(#x) #screenStudy .back-btn,body:not(#x) #screenCustomFlash .back-btn,
 body:not(#x) .qz-x,body:not(#x) .mf-x,body:not(#x) .hx-back{background:#050505!important;background-image:none!important;-webkit-backdrop-filter:none!important;backdrop-filter:none!important;border:1px solid #2A2F3D!important;color:#fff!important}
 body:not(#x) .back-btn:active{background:#000!important}
 </style>
+<style id="hx-v11">
+/* v11: dua sistem (Flash Card & Spelling), 4 tingkat bernama & berwarna sama */
+body:not(#x) #screenHafal .hx5-i{width:11px;height:11px;flex:none;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+body:not(#x) #screenHafal .hx5-hd{display:flex;align-items:center;gap:7px;min-width:0}
+body:not(#x) #screenHafal .hx5-sys{width:27px;height:27px;flex:none;padding:6px;box-sizing:border-box;border-radius:calc(9px*var(--r-scale,1));background:rgba(255,255,255,.1);fill:none;stroke:var(--text);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+body:not(#x) #screenHafal .hx4-tt{flex-direction:column;align-items:flex-start;gap:0}
+body:not(#x) #screenHafal .hx4-tt b{line-height:1.2;white-space:nowrap}
+body:not(#x) #screenHafal .hx4-tt small{line-height:1.2;text-transform:lowercase}
+body:not(#x) #screenHafal .hx5-bar{display:flex;gap:2px;height:3px;border-radius:9px;overflow:hidden;margin:0 0 5px;background:rgba(255,255,255,.08)}
+body:not(#x) #screenHafal .hx5-bar i{min-width:3px}
+body:not(#x) #screenHafal .hx4-ch{flex-direction:column;justify-content:center;gap:2px;height:37px;padding:0 2px;border:1px solid #2A2F3D}
+body:not(#x) #screenHafal .hx5-n{display:flex;align-items:center;gap:4px;color:var(--c)}
+body:not(#x) #screenHafal .hx4-ch .hx5-n b{font-size:13.5px;line-height:1;color:var(--c)}
+body:not(#x) #screenHafal .hx4-ch .hx5-l{font-size:9.5px;line-height:1.1;color:var(--text2)}
+body:not(#x) #screenHafal .hx4-ch.zero{opacity:.5}
+body:not(#x) #screenHafal .hx4-ch.on{opacity:1;background:var(--c);border-color:var(--c);box-shadow:0 3px 12px color-mix(in srgb,var(--c) 35%,transparent)}
+body:not(#x) #screenHafal .hx4-ch.on .hx5-n,body:not(#x) #screenHafal .hx4-ch.on .hx5-n b,body:not(#x) #screenHafal .hx4-ch.on .hx5-l{color:#08090c}
+body:not(#x) #screenHafal .hx4-tg{justify-content:center;gap:3px;padding:0;align-self:center}
+body:not(#x) #screenHafal .hx5-p{position:relative;overflow:hidden;display:flex;align-items:center;gap:4px;width:102px;height:17px;padding:0 6px;box-sizing:border-box;border-radius:calc(6px*var(--r-scale,1));color:var(--c);background:color-mix(in srgb,var(--c) 13%,rgba(0,0,0,.35));white-space:nowrap}
+body:not(#x) #screenHafal .hx5-p>i{position:absolute;left:0;bottom:0;height:2px;width:calc(var(--p)*1%);background:var(--c)}
+body:not(#x) #screenHafal .hx5-p .hx5-i{width:10px;height:10px}
+body:not(#x) #screenHafal .hx5-p b{font:800 9.5px var(--font-body);letter-spacing:.2px}
+body:not(#x) #screenHafal .hx5-p small{margin-left:auto;font:700 8.5px var(--font-body);color:var(--text2);font-variant-numeric:tabular-nums}
+body:not(#x) #screenHafal .hx5-tag{display:inline-flex;align-items:center;gap:4px;height:20px;margin-left:4px;padding:0 7px;border:0;border-radius:99px;background:var(--c);color:#08090c;font:800 10px var(--font-body);cursor:pointer;vertical-align:middle}
+body:not(#x) #screenHafal .hx5-2k{font-size:9px;opacity:.6}
+body:not(#x) #screenHafal .hx4-pt{justify-content:flex-start;align-items:center;gap:5px}
+body:not(#x) #screenHafal .hx4-pt small{margin-left:auto}
+body:not(#x) #screenHafal .hx5-ld{display:grid;grid-template-columns:repeat(4,1fr);gap:2px;margin:0 0 7px}
+body:not(#x) #screenHafal .hx5-ld span{display:flex;flex-direction:column;align-items:center;gap:2px;padding:4px 0 3px;border-radius:7px;font-size:8px;font-weight:800;color:var(--text3);background:rgba(255,255,255,.04)}
+body:not(#x) #screenHafal .hx5-ld span.on{background:var(--c);color:#08090c}
+@media (max-width:370px){body:not(#x) #screenHafal .hx4-paths{grid-template-columns:1fr}body:not(#x) #screenHafal .hx5-p{width:92px}body:not(#x) #screenHafal .hx5-sys{display:none}}
+body.wv-sp-off:not(#x) #screenHafal .sp-el{display:none!important}
+body.wv-sp-off:not(#x) #screenHafal .hx4-paths{grid-template-columns:1fr}
+body:not(#x) #hxQz .qz-st b{color:var(--c)}
+body:not(#x) #hxQz .qz-st .qz-pips i.on,body:not(#x) #hxQz .qz-st.s-kuat .qz-pips i{background:var(--c)}
+body:not(#x) #hxQz .hx5-mv{display:flex;align-items:center;justify-content:center;gap:7px;font-size:11px;font-weight:800;color:var(--text2)}
+body:not(#x) #hxQz .hx5-mv svg{width:13px;height:13px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+body:not(#x) #hxQz .hx5-mv span{padding:2px 9px;border-radius:99px;background:var(--c);color:#08090c}
+body:not(#x) #hxQz .hx5-mv em{font-style:normal}
+body:not(#x) #hxQz .hx5-mv small{font-weight:600;color:var(--text3)}
+:root[data-theme="light"] body:not(#x) #screenHafal .hx5-sys,body.light:not(#x) #screenHafal .hx5-sys{background:#eef0f4}
+:root[data-theme="light"] body:not(#x) #screenHafal .hx4-ch:not(.on),body.light:not(#x) #screenHafal .hx4-ch:not(.on){background:#f1f3f6;border-color:rgba(0,0,0,.08)}
+:root[data-theme="light"] body:not(#x) #screenHafal .hx5-p,body.light:not(#x) #screenHafal .hx5-p{background:color-mix(in srgb,var(--c) 18%,#fff);color:color-mix(in srgb,var(--c) 60%,#000)}
+</style>
+<style id="wv-note-css">
+body:not(#x) .wv-note{display:flex;align-items:flex-start;gap:6px;min-width:0;text-align:left;font:600 11px/1.35 var(--font-body);color:var(--text2)}
+body:not(#x) .wv-note svg{width:11px;height:11px;flex:none;margin-top:2px;fill:none;stroke:#FFC53D;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+body:not(#x) .wv-note span{min-width:0;overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow-wrap:anywhere;white-space:pre-line}
+body:not(#x) .wv-note-card{flex:none;box-sizing:border-box;width:calc(100% - 40px);margin:6px 20px 0;padding:8px 11px;border-radius:12px;border:1px solid #2A2F3D;border-left:3px solid #FFC53D;background:rgba(20,22,27,.88);color:var(--text);font-size:12.5px;cursor:pointer}
+:root[data-theme="light"] body:not(#x) .wv-note-card,body.light:not(#x) .wv-note-card{background:#fff;border-color:rgba(0,0,0,.1);border-left-color:#FFC53D}
+body:not(#x) #hxQz .wv-note{margin-top:8px}
+</style>
+<script id="wv-note-js">
+window.wvNoteInner=function(n){return '<svg viewBox="0 0 24 24"><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg><span>'+String(n).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];})+'</span>';};
+window.wvNoteHTML=function(w){var n;try{n=(JSON.parse(localStorage.getItem('vocabku_notes')||'{}')||{})[w];}catch(e){}return n?'<div class="wv-note">'+window.wvNoteInner(n)+'</div>':'';};
+window.wvNoteFail=function(){setTimeout(function(){try{appAlert('Catatan GAGAL disimpan: penyimpanan browser penuh atau diblokir. Catatan ini akan hilang kalau aplikasi ditutup.');}catch(e){}},400);};
+</script>
 <script id="practice-pro-js">
 // ══════════════════════════════════════════════════════════════
 // PRACTICE PRO — mesin latihan untuk 4 mode: Kuis Pilihan, Dengar & Ketik,
