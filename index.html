@@ -2,7 +2,7 @@
 <html lang="id">
 <head>
 <meta charset="UTF-8"/>
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1"/>
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover"/>
 <meta name="apple-mobile-web-app-capable" content="yes"/>
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"/>
 <meta name="apple-mobile-web-app-title" content="flash⚡️"/>
@@ -8150,7 +8150,7 @@ function exportBackup() {
     try {
       var shareFile = new File([blob], fname, { type: 'application/json' });
       if (navigator.canShare && navigator.canShare({ files: [shareFile] }) && navigator.share) {
-        navigator.share({ files: [shareFile], title: 'Backup flash' })
+        navigator.share({ files: [shareFile] })
           .then(function(){ URL.revokeObjectURL(url); markBackupDone(); })
           .catch(function(err){ if (err && err.name === 'AbortError') { URL.revokeObjectURL(url); return; } downloadBackup(); });
         return;
@@ -10639,7 +10639,7 @@ function exportVocabBackup(listId) {
   try {
     var shareFile = new File([blob], fname, { type: 'application/json' });
     if (navigator.canShare && navigator.canShare({ files: [shareFile] }) && navigator.share) {
-      navigator.share({ files: [shareFile], title: 'Backup ' + listInfo.name })
+      navigator.share({ files: [shareFile] })
         .then(done)
         .catch(function(err){ if (err && err.name === 'AbortError') return; download(); });
       return;
@@ -18135,6 +18135,10 @@ body:not(#x) #hxQz .wv-note{margin-top:8px}
 /* Catatan di layar flash card: diberi jarak, tinggi maksimal 3 baris, sisanya digeser di dalam kotak */
 body:not(#x) .wv-note-card{align-items:flex-start;gap:9px;width:calc(100% - 40px);max-width:400px;margin:4px auto 14px;padding:11px 14px;line-height:1.5}
 body:not(#x) .wv-note-card svg{width:13px;height:13px;margin-top:3px}
+/* Tanpa kotak: hanya ikon pensil dan teks */
+body:not(#x) .wv-note-card,:root[data-theme="light"] body:not(#x) .wv-note-card,body.light:not(#x) .wv-note-card{background:transparent!important;border:0!important;border-radius:0!important;box-shadow:none!important;-webkit-backdrop-filter:none!important;backdrop-filter:none!important;padding:4px 6px}
+body.wv-has-wallpaper:not(#x) .wv-note-card{text-shadow:0 1px 4px rgba(0,0,0,.85)}
+body.wv-has-wallpaper.light:not(#x) .wv-note-card{text-shadow:none}
 body:not(#x) .wv-note-card span{flex:1;display:block;-webkit-line-clamp:unset;max-height:4.5em;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;touch-action:pan-y}
 </style>
 <script id="wv-note-js">
@@ -19488,5 +19492,51 @@ twFam();
 })();
 </script>
 
+<style id="wv-qz-kb-css">
+/* Review Ejaan saat keyboard terbuka: layar mengikuti area yang terlihat, isi diringkas */
+body:not(#x) #hxQz.kb{bottom:auto;padding-bottom:0!important}
+body:not(#x) #hxQz.kb .qz-top{padding-top:6px;padding-bottom:6px}
+body:not(#x) #hxQz.kb .qz-body{gap:8px;padding:10px 16px}
+body:not(#x) #hxQz.kb .qz-body>*{flex-shrink:0}
+body:not(#x) #hxQz.kb .qz-card{gap:4px;padding:10px 14px}
+body:not(#x) #hxQz.kb .qz-card .qz-q{font-size:23px}
+body:not(#x) #hxQz.kb .qz-card .qz-ans{font-size:26px}
+body:not(#x) #hxQz.kb .qz-fb{padding:8px 12px}
+body:not(#x) #hxQz.kb .qz-fb .qz-ic{width:28px;height:28px;font-size:15px}
+body:not(#x) #hxQz.kb .qz-in{padding:11px 14px;font-size:18px}
+body:not(#x) #hxQz.kb .qz-b.p{padding:12px 10px}
+body:not(#x) #hxQz.kb :is(.qz-fb small,.hx5-mv,.qz-ex,.qz-note,.qz-pos,.qz-pr2,.wv-note),
+body:not(#x) #hxQz.kb .qz-fb~.qz-row{display:none}
+</style>
+<script id="wv-qz-kb-js">
+(function(){
+  var vv = window.visualViewport; if (!vv) return;
+  function fit(){
+    var o = document.getElementById('hxQz'); if (!o) return;
+    var a = document.activeElement, typing = !!a && a.tagName === 'INPUT' && o.contains(a);
+    var kb = typing && window.innerHeight - vv.height > 120;
+    o.classList.toggle('kb', kb);
+    o.style.top = kb ? vv.offsetTop + 'px' : '';
+    o.style.height = kb ? vv.height + 'px' : '';
+    if (!kb) return;
+    var body = o.querySelector('.qz-body'), box = a.parentNode, last = box;
+    // ikutkan tombol di bawah kotak ketik (baris Petunjuk, Periksa / Lanjut)
+    while (last.nextElementSibling && !last.nextElementSibling.classList.contains('qz-note')) last = last.nextElementSibling;
+    var br = body.getBoundingClientRect(), over = last.getBoundingClientRect().bottom - br.bottom + 8;
+    var room = box.getBoundingClientRect().top - br.top - 8;   // kotak ketik tidak boleh tergeser keluar di atas
+    if (over > 0) body.scrollTop += Math.max(0, Math.min(over, room));
+  }
+  function later(){ fit(); setTimeout(fit, 120); setTimeout(fit, 400); }
+  vv.addEventListener('resize', later);
+  vv.addEventListener('scroll', fit);
+  document.addEventListener('focusin', later);
+  document.addEventListener('focusout', function(){ setTimeout(fit, 150); });
+})();
+</script>
+<style id="wv-fullscreen-css">
+/* Latar penuh sampai area status; isi tetap di bawah jam dan baterai */
+#app{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px)}
+@media (display-mode:standalone){html,body{height:100vh}}
+</style>
 </body>
 </html>
