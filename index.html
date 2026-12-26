@@ -2,7 +2,7 @@
 <html lang="id">
 <head>
 <meta charset="UTF-8"/>
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover"/>
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1"/>
 <meta name="apple-mobile-web-app-capable" content="yes"/>
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"/>
 <meta name="apple-mobile-web-app-title" content="flash⚡️"/>
@@ -19533,15 +19533,5 @@ body:not(#x) #hxQz.kb .qz-fb~.qz-row{display:none}
   document.addEventListener('focusout', function(){ setTimeout(fit, 150); });
 })();
 </script>
-<style id="wv-fullscreen-css">
-/* Latar penuh sampai area status; isi tetap di bawah jam dan baterai */
-body:not(#x) .screen{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px)}
-/* latar header diteruskan sampai ke area status supaya tidak ada garis sambungan */
-body:not(#x) .screen>.header::before{content:"";position:absolute;left:0;right:0;bottom:100%;height:env(safe-area-inset-top,0px);background:inherit;pointer-events:none}
-body:not(#x) #screenHome>.header::before{background:rgba(0,0,0,.92)}
-/* navigasi bawah diturunkan */
-body:not(#x):not(#y) .bottom-nav{margin-bottom:max(10px,calc(env(safe-area-inset-bottom,0px) - 18px))!important}
-@media (display-mode:standalone){html,body{height:100vh}}
-</style>
 </body>
 </html>
